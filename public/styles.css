@@ -227,13 +227,14 @@ h1, h2, p { margin: 0; }
 .revision-status {
   padding: 6px 10px;
   border-bottom: 1px solid var(--border);
-  color: var(--green);
-  background: #1b3029;
+  color: var(--secondary);
+  background: var(--raised);
   text-align: center;
   font-size: 12px;
   font-weight: 650;
 }
-.revision-status[data-pending="true"] { color: var(--accent); background: #382b2c; }
+.revision-status[data-state="pending"] { color: var(--accent); background: #382b2c; }
+.revision-status[data-state="completed"] { color: var(--green); background: #1b3029; }
 .asset-stage { position: relative; }
 .checkerboard {
   background-color: #212631;

@@ -375,9 +375,12 @@ function revisionCount(feedback) {
 function paintRevisionStatus(status, asset) {
   const pending = assetHasMark(asset, 'revision');
   const count = revisionCount(asset.feedback);
-  status.hidden = !pending && count === 0;
-  status.dataset.pending = String(pending);
-  status.textContent = pending ? `待修改-${count + 1}.0` : `已修改-${count}.0`;
+  status.dataset.state = pending ? 'pending' : count > 0 ? 'completed' : 'unmarked';
+  status.textContent = {
+    pending: `待修改-${count + 1}.0`,
+    completed: `已修改-${count}.0`,
+    unmarked: state.feedbackProblem ? '反馈状态暂不可读' : '未提交修改反馈',
+  }[status.dataset.state];
 }
 
 function renderCard(asset) {
