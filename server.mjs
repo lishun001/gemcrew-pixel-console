@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { isIPv4 } from 'node:net';
 import { constants } from 'node:fs';
-import { open, opendir, readdir, realpath, readFile, stat, mkdtemp, rm, writeFile, rename } from 'node:fs/promises';
+import { open, opendir, readdir, realpath, readFile, stat, lstat, mkdtemp, rm, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir, homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -242,6 +242,15 @@ function validComment(type, comment) {
     Array.from(comment).length <= feedbackLimits.get(type);
 }
 
+function validFeedbackField(type, value) {
+  if (type === 'revisionBaseline') return typeof value === 'string' && /^-?\d+$/.test(value);
+  if (type === 'revisionHistory') {
+    return Array.isArray(value) && value.every(entry => entry && validComment('revision', entry.comment) &&
+      typeof entry.completedAt === 'string' && Number.isFinite(Date.parse(entry.completedAt)));
+  }
+  return validComment(type, value);
+}
+
 async function readFeedback() {
   try {
     const data = JSON.parse(await readFile(feedbackFile, 'utf8'));
@@ -249,7 +258,7 @@ async function readFeedback() {
       const entries = Object.entries(data);
       if (entries.every(([asset, record]) => path.isAbsolute(asset) &&
           record && typeof record === 'object' && !Array.isArray(record) &&
-          Object.entries(record).every(([type, comment]) => validComment(type, comment)))) {
+          Object.entries(record).every(([type, value]) => validFeedbackField(type, value)))) {
         return new Map(entries);
       }
     }
@@ -259,20 +268,68 @@ async function readFeedback() {
   throw Object.assign(new Error('无法读取图片反馈，请检查项目中的 asset-feedback.json。'), { status: 500 });
 }
 
-function saveFeedback(absolutePath, type, comment) {
+function visibleFeedback(feedback = {}) {
+  const { revisionBaseline, ...visible } = feedback;
+  return visible;
+}
+
+function updateFeedbackRecords(update) {
   const write = feedbackWrites.then(async () => {
     const records = await readFeedback();
+    if (await update(records)) {
+      await writeRecords(feedbackFile, Object.fromEntries(records), '无法保存图片反馈，请检查项目目录的写入权限。');
+    }
+    return records;
+  });
+  feedbackWrites = write.catch(() => {});
+  return write;
+}
+
+async function imageWriteTime(absolutePath) {
+  if (lanRoot) checkLanScope(await realpath(absolutePath));
+  const info = await lstat(absolutePath, { bigint: true });
+  if (!info.isFile()) throw Object.assign(new Error('素材已移动或不再是图片文件。'), { status: 404 });
+  return info.mtimeNs.toString();
+}
+
+function reconcileRevision(feedback, writeTime) {
+  if (feedback.revisionBaseline === writeTime) return false;
+  if (feedback.revisionBaseline === undefined) {
+    // 旧反馈首次读到文件时建立基线，后续覆盖才能确定属于这一轮。
+    feedback.revisionBaseline = writeTime;
+  } else {
+    const completedAt = new Date(Number(BigInt(writeTime) / 1_000_000n)).toISOString();
+    (feedback.revisionHistory ??= []).push({ comment: feedback.revision, completedAt });
+    delete feedback.revision;
+    delete feedback.revisionBaseline;
+  }
+  return true;
+}
+
+async function saveFeedback(absolutePath, type, comment, round) {
+  let conflict = false;
+  const records = await updateFeedbackRecords(async records => {
     const feedback = records.get(absolutePath) ?? {};
-    if ((feedback[type] ?? null) === comment) return feedback;
+    let changed = false;
+    if (type === 'revision') {
+      const hasRevision = Object.hasOwn(feedback, 'revision');
+      const writeTime = hasRevision || comment !== null ? await imageWriteTime(absolutePath) : null;
+      if (hasRevision) changed = reconcileRevision(feedback, writeTime);
+      if (round !== undefined && round !== (feedback.revisionHistory?.length ?? 0) + 1) {
+        conflict = true;
+        return changed;
+      }
+      if ((feedback.revision ?? null) === comment) return changed;
+      if (comment === null) delete feedback.revisionBaseline;
+      else feedback.revisionBaseline ??= writeTime;
+    } else if ((feedback[type] ?? null) === comment) return false;
     if (comment === null) delete feedback[type];
     else feedback[type] = comment;
     if (Object.keys(feedback).length) records.set(absolutePath, feedback);
     else records.delete(absolutePath);
-    await writeRecords(feedbackFile, Object.fromEntries(records), '无法保存图片反馈，请检查项目目录的写入权限。');
-    return feedback;
+    return true;
   });
-  feedbackWrites = write.catch(() => {});
-  return write;
+  return { feedback: visibleFeedback(records.get(absolutePath)), conflict };
 }
 
 async function handleFeedback(request, response, asset) {
@@ -295,21 +352,28 @@ async function handleFeedback(request, response, asset) {
   } catch {
     return sendJson(response, 400, { error: '反馈内容格式无效。' });
   }
-  const { type, comment } = data ?? {};
+  const { type, comment, round } = data ?? {};
   if (!feedbackLimits.has(type) || (comment !== null && typeof comment !== 'string')) {
     return sendJson(response, 400, { error: '反馈类型或评论内容无效。' });
   }
   if (comment !== null && !validComment(type, comment)) {
     return sendJson(response, 400, { error: '评论最多 ' + feedbackLimits.get(type) + ' 字。' });
   }
-  return sendJson(response, 200, { feedback: await saveFeedback(asset.absolute, type, comment) });
+  if (type === 'revision' && round !== undefined && (!Number.isSafeInteger(round) || round < 1)) {
+    return sendJson(response, 400, { error: '反馈轮次无效。' });
+  }
+  const { feedback, conflict } = await saveFeedback(asset.absolute, type, comment, round);
+  if (conflict) {
+    return sendJson(response, 409, { error: '该轮反馈已完成，请确认是否提交下一轮。', feedback });
+  }
+  return sendJson(response, 200, { feedback });
 }
 
 async function handleCopy(response, asset) {
   await feedbackWrites;
   const feedback = (await readFeedback()).get(asset.absolute) ?? {};
   if (Object.hasOwn(feedback, 'unusable')) {
-    return sendJson(response, 403, { error: '已标记为不可使用，无法复制路径。', feedback });
+    return sendJson(response, 403, { error: '已标记为不可使用，无法复制路径。', feedback: visibleFeedback(feedback) });
   }
   return sendJson(response, 200, { path: asset.absolute });
 }
@@ -383,8 +447,16 @@ async function scanFolder(folder, recursive, response) {
   let feedbackRecords = new Map();
   let feedbackProblem = '';
   try {
-    await feedbackWrites;
-    feedbackRecords = await readFeedback();
+    feedbackRecords = await updateFeedbackRecords(async records => {
+      const changes = await Promise.all(images.map(async asset => {
+        const feedback = records.get(asset.absolute);
+        if (!feedback || !Object.hasOwn(feedback, 'revision')) return false;
+        // 单个素材暂时不可读时保留该轮，目录刷新后仍可重试。
+        const writeTime = await imageWriteTime(asset.absolute).catch(() => null);
+        return writeTime !== null && reconcileRevision(feedback, writeTime);
+      }));
+      return changes.some(Boolean);
+    });
   } catch (error) {
     feedbackProblem = error.message;
   }
@@ -402,7 +474,7 @@ async function scanFolder(folder, recursive, response) {
     images: images.map((asset, index) => ({
       ...asset,
       used: usedPaths.has(asset.absolute),
-      feedback: feedbackRecords.get(asset.absolute) ?? {},
+      feedback: visibleFeedback(feedbackRecords.get(asset.absolute)),
       url: '/image/' + scanId + '/' + index,
     })),
   });

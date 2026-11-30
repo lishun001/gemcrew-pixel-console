@@ -169,6 +169,9 @@
       <textarea id="feedback-comment" rows="4" aria-describedby="feedback-count" autofocus></textarea>
       <p class="folder-error" id="feedback-error" role="alert" hidden></p>
       <div class="dialog-actions">
+        <button class="button history-button" id="feedback-history-button" type="button" hidden>
+          历史记录<span id="feedback-history-count" class="history-count" aria-hidden="true" hidden></span>
+        </button>
         <button class="button remove-feedback" id="remove-feedback" type="button" hidden>取消标记</button>
         <button class="button" data-close type="button">取消</button>
         <button class="button button-primary" id="save-feedback" type="submit">保存反馈</button>
@@ -176,10 +179,27 @@
     </form>
   </dialog>
 
+  <dialog class="history-dialog" id="feedback-history-dialog" aria-labelledby="history-heading">
+    <div class="dialog-header">
+      <div class="history-heading">
+        <button class="button browser-button" data-close type="button" autofocus><svg aria-hidden="true"><use href="#icon-left"/></svg>返回</button>
+        <h2 id="history-heading">修改历史</h2>
+      </div>
+      <button class="button icon-button" data-close type="button" aria-label="关闭"><svg><use href="#icon-close"/></svg></button>
+    </div>
+    <div class="history-body">
+      <p class="feedback-asset" id="history-asset"></p>
+      <ol class="history-list" id="history-list" aria-label="修改记录" tabindex="0" hidden></ol>
+      <p class="history-empty" id="history-empty" hidden>暂无修改记录</p>
+    </div>
+    <p class="history-total" id="history-total"></p>
+  </dialog>
+
   <div class="toast" id="toast" role="status" hidden></div>
 
   <template id="asset-template">
     <article class="asset-card">
+      <div class="revision-status" hidden></div>
       <div class="asset-stage">
         <button class="asset-preview checkerboard" type="button">
           <img loading="lazy" decoding="async" alt="">

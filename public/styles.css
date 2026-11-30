@@ -224,6 +224,16 @@ h1, h2, p { margin: 0; }
   transition: border-color .18s;
 }
 .asset-card:hover, .asset-card:focus-within { border-color: #596275; }
+.revision-status {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  color: var(--green);
+  background: #1b3029;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 650;
+}
+.revision-status[data-pending="true"] { color: var(--accent); background: #382b2c; }
 .asset-stage { position: relative; }
 .checkerboard {
   background-color: #212631;
@@ -338,6 +348,29 @@ dialog::backdrop { background: #080a10bb; }
   resize: vertical;
 }
 .feedback-dialog textarea[aria-invalid="true"] { border-color: var(--danger); }
+.feedback-dialog .dialog-actions { flex-wrap: wrap; }
+.history-button { position: relative; margin-inline-end: auto; }
+.history-button:not([hidden]) + .remove-feedback { margin-inline-end: 0; }
+.history-count {
+  position: absolute;
+  inset: -8px -6px auto auto;
+  min-width: 17px;
+  padding: 1px 4px;
+  border-radius: 99px;
+  background: #c33c49;
+  color: #fff;
+  font: 650 10px/15px var(--mono);
+}
+.history-heading { display: flex; align-items: center; gap: 10px; }
+.history-body { padding: 16px; }
+.history-list { display: grid; gap: 8px; max-height: min(335px, 46dvh); overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.history-entry { min-width: 0; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--raised); }
+.history-entry-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
+.history-version { padding: 3px 6px; border-radius: 5px; background: #302b45; color: #d5c5ff; font-size: 12px; }
+.history-entry time { margin-inline-start: auto; color: var(--secondary); font: 11px var(--mono); }
+.history-comment { margin-top: 8px; color: var(--text); overflow-wrap: anywhere; white-space: pre-wrap; font-size: 13px; line-height: 1.5; }
+.history-empty, .history-total { color: var(--muted); font-size: 12px; }
+.history-total { padding: 12px 16px; border-top: 1px solid var(--border); }
 .path-label { display: block; color: var(--secondary); font-size: 13px; margin-bottom: 7px; }
 .path-entry { display: flex; gap: 8px; margin-bottom: 12px; }
 .path-entry input { min-width: 0; flex: 1; padding: 0 9px; border: 1px solid var(--border); border-radius: 8px; background: #12161f; color: var(--text); font: 12px var(--mono); }

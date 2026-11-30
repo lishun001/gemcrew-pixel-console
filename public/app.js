@@ -14,6 +14,8 @@ const feedbackDialog = byId('feedback-dialog');
 const feedbackComment = byId('feedback-comment');
 const feedbackSave = byId('save-feedback');
 const feedbackRemove = byId('remove-feedback');
+const historyButton = byId('feedback-history-button');
+const historyDialog = byId('feedback-history-dialog');
 const folderPath = byId('folder-path');
 const folderList = byId('folder-list');
 const folderError = byId('folder-error');
@@ -31,6 +33,9 @@ const patternFieldNames = [
   '颜色数', '制作人', '日期序号', '导出标记',
 ];
 const collator = new Intl.Collator('zh-CN', { numeric: true });
+const historyTime = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
 const pageSize = 48;
 const storageKey = 'gemcrew-image-directory';
 const nasStorageKey = 'gemcrew-nas-address';
@@ -131,7 +136,10 @@ async function loadDirectory(folder, includeSubfolders, { fromDialog = false, ke
     state.images = data.images;
     for (const asset of state.images) {
       asset.used = scanRequest.usageUpdates.get(asset.absolute) ?? asset.used;
-      asset.feedback = scanRequest.feedbackUpdates.get(asset.absolute) ?? asset.feedback;
+      const updatedFeedback = scanRequest.feedbackUpdates.get(asset.absolute);
+      if (updatedFeedback && revisionCount(updatedFeedback) >= revisionCount(asset.feedback)) {
+        asset.feedback = updatedFeedback;
+      }
     }
     state.usageProblem = data.usageProblem;
     state.feedbackProblem = data.feedbackProblem;
@@ -360,8 +368,23 @@ function bindPreview(image, fallback, asset, dimensions) {
   image.src = asset.url;
 }
 
+function revisionCount(feedback) {
+  return feedback?.revisionHistory?.length ?? 0;
+}
+
+function paintRevisionStatus(status, asset) {
+  const pending = assetHasMark(asset, 'revision');
+  const count = revisionCount(asset.feedback);
+  status.hidden = !pending && count === 0;
+  status.dataset.pending = String(pending);
+  status.textContent = pending ? `待修改-${count + 1}.0` : `已修改-${count}.0`;
+}
+
 function renderCard(asset) {
   const card = byId('asset-template').content.firstElementChild.cloneNode(true);
+  const revisionStatus = card.querySelector('.revision-status');
+  revisionStatus.dataset.assetPath = asset.absolute;
+  paintRevisionStatus(revisionStatus, asset);
   const preview = card.querySelector('.asset-preview');
   preview.setAttribute('aria-label', '预览 ' + asset.name);
   preview.addEventListener('click', () => openDetail(asset));
@@ -511,25 +534,61 @@ function updateFeedbackForm() {
   feedbackComment.setAttribute('aria-invalid', String(overLimit));
   feedbackComment.disabled = saving;
   feedbackSave.disabled = saving || overLimit;
-  const saveLabel = marked ? '保存评论' : '标记为' + feedbackMarkNames[type];
+  const saveLabel = marked ? '保存评论' : type === 'revision' ? '提交反馈' : '标记为' + feedbackMarkNames[type];
   feedbackSave.textContent = saving ? '正在保存…' : saveLabel;
   feedbackRemove.disabled = saving;
+  historyButton.disabled = saving;
   for (const button of feedbackDialog.querySelectorAll('[data-close]')) button.disabled = saving;
 }
 
 function openFeedback(asset, type, button) {
   const current = state.images.find(entry => entry.absolute === asset.absolute) ?? asset;
   const comment = current.feedback?.[type];
-  feedbackEditor = { asset, button, type, marked: comment !== undefined, limit: config.feedbackLimits[type], saving: false };
+  feedbackEditor = { asset, button, type, marked: comment !== undefined,
+    round: revisionCount(current.feedback) + 1, limit: config.feedbackLimits[type], saving: false };
   byId('feedback-heading').textContent = feedbackLabels[type];
   byId('feedback-asset').textContent = current.name;
   byId('feedback-copy-note').hidden = type !== 'unusable';
   feedbackComment.value = comment ?? '';
   feedbackRemove.hidden = comment === undefined;
   feedbackRemove.textContent = type === 'unusable' ? '取消不可使用标记' : '取消修改标记';
+  historyButton.hidden = type !== 'revision';
+  paintHistoryCount(current.feedback);
   showFeedbackError();
   updateFeedbackForm();
   feedbackDialog.showModal();
+}
+
+function paintHistoryCount(feedback) {
+  const count = revisionCount(feedback);
+  const badge = byId('feedback-history-count');
+  badge.hidden = count === 0;
+  badge.textContent = count;
+  historyButton.setAttribute('aria-label', count ? `历史记录，共 ${count} 条` : '历史记录');
+}
+
+function openFeedbackHistory() {
+  const { asset } = feedbackEditor;
+  const current = state.images.find(entry => entry.absolute === asset.absolute) ?? asset;
+  const history = current.feedback?.revisionHistory ?? [];
+  const entries = history.map(({ comment, completedAt }, index) => {
+    const entry = element('li', 'history-entry');
+    const header = element('div', 'history-entry-header');
+    const version = element('span', 'history-version', `修改反馈-${index + 1}.0`);
+    const time = element('time', '', historyTime.format(new Date(completedAt)).replaceAll('/', '-'));
+    time.dateTime = completedAt;
+    header.append(version, time);
+    entry.append(header, element('p', 'history-comment', comment || '未填写评论'));
+    return entry;
+  });
+  byId('history-asset').textContent = current.name;
+  byId('history-total').textContent = `共 ${history.length} 条记录`;
+  byId('history-empty').hidden = history.length > 0;
+  const list = byId('history-list');
+  list.hidden = history.length === 0;
+  list.replaceChildren(...entries.reverse());
+  historyDialog.showModal();
+  list.scrollTop = 0;
 }
 
 async function submitFeedback(comment) {
@@ -537,18 +596,29 @@ async function submitFeedback(comment) {
   if (!editor || editor.saving || (comment !== null && Array.from(comment).length > editor.limit)) return;
   const { asset, button, type } = editor;
   const current = state.images.find(entry => entry.absolute === asset.absolute) ?? asset;
+  const previousComment = current.feedback?.revision;
   editor.saving = true;
   showFeedbackError();
   updateFeedbackForm();
   try {
     const route = 'feedback' + current.url.slice('/image'.length);
-    const { feedback } = await api(route, undefined, { method: 'PUT', body: { type, comment } });
+    const round = type === 'revision' ? editor.round : undefined;
+    const { feedback } = await api(route, undefined, { method: 'PUT', body: { type, comment, round } });
     applyAssetFeedback(asset, feedback);
     feedbackDialog.close();
     const message = comment === null ? '已取消标记' :
       editor.marked ? '已保存评论' : '已标记为' + feedbackMarkNames[type];
     showToast(message, button);
   } catch (error) {
+    const feedback = error.data?.feedback;
+    if (feedback && type === 'revision') {
+      applyAssetFeedback(asset, feedback);
+      editor.round = revisionCount(feedback) + 1;
+      editor.marked = Object.hasOwn(feedback, 'revision');
+      feedbackRemove.hidden = !editor.marked;
+      if (comment === null || comment === previousComment) feedbackComment.value = feedback.revision ?? '';
+      paintHistoryCount(feedback);
+    }
     showFeedbackError(error.message);
   } finally {
     if (feedbackEditor === editor) {
@@ -599,11 +669,12 @@ function applyAssetFeedback(asset, feedback) {
   asset.feedback = feedback;
   scanRequest?.feedbackUpdates.set(absolute, feedback);
   if (visible) visible.feedback = feedback;
-  for (const button of document.querySelectorAll('.feedback-button, .copy-button, .asset-name')) {
-    if (button.dataset.assetPath !== absolute) continue;
-    if (button.classList.contains('feedback-button')) paintFeedbackButton(button, asset);
-    else if (button.classList.contains('copy-button')) paintCopyButton(button, asset);
-    else button.title = copyBlockedMessage(asset) ? asset.name : absolute;
+  for (const node of document.querySelectorAll('.feedback-button, .copy-button, .asset-name, .revision-status')) {
+    if (node.dataset.assetPath !== absolute) continue;
+    if (node.classList.contains('feedback-button')) paintFeedbackButton(node, asset);
+    else if (node.classList.contains('copy-button')) paintCopyButton(node, asset);
+    else if (node.classList.contains('revision-status')) paintRevisionStatus(node, asset);
+    else node.title = copyBlockedMessage(asset) ? asset.name : absolute;
   }
   const pathGroup = detailBody.querySelector('.detail-path');
   if (pathGroup?.dataset.assetPath === absolute) paintDetailPath(pathGroup, asset);
@@ -816,6 +887,7 @@ byId('feedback-form').addEventListener('submit', event => {
   submitFeedback(feedbackComment.value);
 });
 feedbackRemove.addEventListener('click', () => submitFeedback(null));
+historyButton.addEventListener('click', openFeedbackHistory);
 feedbackDialog.addEventListener('cancel', event => {
   if (feedbackEditor?.saving) event.preventDefault();
 });
