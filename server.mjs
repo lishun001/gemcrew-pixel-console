@@ -118,7 +118,11 @@ async function readSmbMounts() {
   return mounts;
 }
 
-async function linuxMountTypes() {
+function decodeMountField(field) {
+  return field.replace(/\\([0-7]{3})/g, (_, value) => String.fromCharCode(Number.parseInt(value, 8)));
+}
+
+async function readLinuxNasMounts() {
   let mountInfo;
   try {
     mountInfo = await readFile('/proc/self/mountinfo', 'utf8');
@@ -126,24 +130,56 @@ async function linuxMountTypes() {
     throw Object.assign(new Error('无法读取 Linux 挂载状态。'), { status: 500 });
   }
 
-  const types = new Set();
+  const mounts = [];
   for (const line of mountInfo.split('\n')) {
-    const [mount, filesystem] = line.split(' - ');
+    const [mount, filesystem] = line.split(' - ', 2);
     if (!filesystem) continue;
-    const mountPoint = mount.split(' ')[4].replace(/\\([0-7]{3})/g, (_, value) =>
-      String.fromCharCode(Number.parseInt(value, 8)));
-    if (mountPoint === linuxNasMountPoint) types.add(filesystem.split(' ')[0]);
+    const [, , , root, mountPoint] = mount.split(' ');
+    const folder = decodeMountField(mountPoint);
+    if (folder !== linuxNasMountPoint) continue;
+    const [type, source] = filesystem.split(' ');
+    mounts.push({ type, source: decodeMountField(source), root: decodeMountField(root), folder });
   }
-  return types;
+  return mounts;
 }
 
-function hasSmbMount(types) {
-  return types.has('cifs') || types.has('smb3');
+function isSmbMount(mount) {
+  return mount.type === 'cifs' || mount.type === 'smb3';
+}
+
+function joinWindowsPath(root, relative) {
+  if (!root || /[<>:"\\|?*\u0000-\u001f]/.test(relative)) return null;
+  return relative ? root + '\\' + relative.replaceAll('/', '\\') : root;
+}
+
+function windowsShareRoot(address, root = '') {
+  const { hostname, port, pathname } = new URL(address);
+  if (port) return null;
+  const host = hostname.startsWith('[') ?
+    hostname.slice(1, -1).replaceAll(':', '-') + '.ipv6-literal.net' : hostname;
+  const share = decodeURIComponent(pathname.slice(1));
+  return joinWindowsPath('\\\\' + host, root ? share + '/' + root : share);
+}
+
+async function windowsShareMounts() {
+  if (isMac) {
+    const mounts = await readSmbMounts();
+    return mounts.map(({ folder, address }) => ({ folder, windowsRoot: windowsShareRoot(address) }))
+      .sort((a, b) => b.folder.length - a.folder.length);
+  }
+  if (!linuxNasMountPoint) return [];
+  const mount = (await readLinuxNasMounts()).findLast(isSmbMount);
+  const source = /^\/\/([^/]+)\/([^/]+)(\/.*)?$/.exec(mount?.source ?? '');
+  if (!source) return [];
+  const [, host, share, subfolder = ''] = source;
+  const { address } = parseSmbAddress('smb://' + host + '/' + encodeURIComponent(share));
+  const root = (mount.root === '/' ? subfolder : mount.root).replace(/^\/+/, '');
+  return [{ folder: mount.folder, windowsRoot: windowsShareRoot(address, root) }];
 }
 
 async function openLinuxNas() {
-  const types = await linuxMountTypes();
-  if (!hasSmbMount(types) && !types.has('autofs')) {
+  const mounts = await readLinuxNasMounts();
+  if (!mounts.some(isSmbMount) && !mounts.some(mount => mount.type === 'autofs')) {
     throw Object.assign(new Error('未找到 SMB 挂载。请在 Linux 主机上启动对应的自动挂载单元。'), { status: 503 });
   }
 
@@ -157,7 +193,7 @@ async function openLinuxNas() {
     }
     throw Object.assign(new Error('NAS 连接失败，请检查网络和 Linux 挂载单元状态。'), { status: 503 });
   }
-  if (!hasSmbMount(await linuxMountTypes())) {
+  if (!(await readLinuxNasMounts()).some(isSmbMount)) {
     throw Object.assign(new Error('自动挂载未建立 SMB 连接，请检查 Linux 挂载单元状态。'), { status: 503 });
   }
   return linuxNasMountPoint;
@@ -182,7 +218,7 @@ async function handleNas(request, response, url) {
       const folder = lanRoot ? await absoluteFolder(lanRoot) : await connectLinuxNas();
       return sendJson(response, 200, { folder });
     }
-    const mounted = hasSmbMount(await linuxMountTypes());
+    const mounted = (await readLinuxNasMounts()).some(isSmbMount);
     return sendJson(response, 200, { folder: mounted ? lanRoot || linuxNasMountPoint : null });
   }
 
@@ -369,13 +405,15 @@ async function handleFeedback(request, response, asset) {
   return sendJson(response, 200, { feedback });
 }
 
-async function handleCopy(response, asset) {
+async function handleCopy(response, asset, windows) {
   await feedbackWrites;
   const feedback = (await readFeedback()).get(asset.absolute) ?? {};
   if (Object.hasOwn(feedback, 'unusable')) {
     return sendJson(response, 403, { error: '已标记为不可使用，无法复制路径。', feedback: visibleFeedback(feedback) });
   }
-  return sendJson(response, 200, { path: asset.absolute });
+  const copyPath = windows ? asset.windowsPath : asset.absolute;
+  if (!copyPath) return sendJson(response, 422, { error: '此素材没有可用的 Windows 共享路径。' });
+  return sendJson(response, 200, { path: copyPath });
 }
 
 async function absoluteFolder(value) {
@@ -401,6 +439,7 @@ async function scanFolder(folder, recursive, response) {
   const images = [];
   const root = await realpath(folder);
   checkLanScope(root);
+  const shareMounts = await windowsShareMounts().catch(() => []);
   let skipped = 0;
 
   while (directories.length && !response.destroyed) {
@@ -423,10 +462,14 @@ async function scanFolder(folder, recursive, response) {
       } else if (entry.isFile() && !entry.name.startsWith('._')) {
         const extension = path.extname(entry.name).toLowerCase();
         if (imageTypes.has(extension) || macImageTypes.has(extension)) {
+          const relative = path.relative(folder, absolute);
+          const source = path.join(root, relative);
+          const shareMount = shareMounts.find(mount => isWithin(mount.folder, source));
           images.push({
             name: entry.name,
             absolute,
-            relative: path.relative(folder, absolute),
+            relative,
+            windowsPath: shareMount ? joinWindowsPath(shareMount.windowsRoot, path.relative(shareMount.folder, source)) : null,
             extension,
             converted: !imageTypes.has(extension),
             fields: entry.name.slice(0, -extension.length).split('_'),
@@ -559,7 +602,7 @@ const server = createServer(async (request, response) => {
       if (request.method !== method) return sendJson(response, 405, { error: '请求方式无效。' });
       const asset = scans.get(scanId)?.images[Number(index)];
       if (!asset) return sendJson(response, 404, { error: '图片已失效，请刷新目录。' });
-      if (action === 'copy') return await handleCopy(response, asset);
+      if (action === 'copy') return await handleCopy(response, asset, url.searchParams.get('platform') === 'windows');
       if (action === 'feedback') return await handleFeedback(request, response, asset);
       const value = url.searchParams.get('used');
       if (value !== '1' && value !== '0') return sendJson(response, 400, { error: '使用状态无效。' });

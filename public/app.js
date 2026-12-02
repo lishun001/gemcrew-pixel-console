@@ -39,6 +39,7 @@ const historyTime = new Intl.DateTimeFormat('zh-CN', {
 const pageSize = 48;
 const storageKey = 'gemcrew-image-directory';
 const nasStorageKey = 'gemcrew-nas-address';
+const windowsClient = /^win/i.test(navigator.userAgentData?.platform || navigator.platform);
 let config = {};
 let scanRequest;
 let browseRequest;
@@ -396,7 +397,7 @@ function renderCard(asset) {
   const name = card.querySelector('.asset-name');
   name.textContent = asset.name;
   name.dataset.assetPath = asset.absolute;
-  name.title = copyBlockedMessage(asset) ? asset.name : asset.absolute;
+  name.title = copyBlockedMessage(asset) ? asset.name : assetCopyPath(asset);
   name.addEventListener('click', () => openDetail(asset));
   const location = card.querySelector('.asset-location');
   if (asset.relative !== asset.name) {
@@ -430,7 +431,7 @@ function openDetail(asset) {
     fields.append(field);
   });
   const pathGroup = element('div', 'detail-path');
-  const label = element('label', '', '资源路径');
+  const label = element('label', '', windowsClient ? 'Windows 共享路径' : '资源路径');
   const pathInput = element('input');
   pathInput.id = label.htmlFor = 'detail-path';
   pathInput.readOnly = true;
@@ -631,16 +632,21 @@ async function submitFeedback(comment) {
   }
 }
 
+function assetCopyPath(asset) {
+  return windowsClient ? asset.windowsPath : asset.absolute;
+}
+
 function copyBlockedMessage(asset) {
   if (assetHasMark(asset, 'unusable')) return '已标记为不可使用，无法复制路径。';
-  return state.feedbackProblem ? '反馈状态暂时无法读取，无法复制路径。' : '';
+  if (state.feedbackProblem) return '反馈状态暂时无法读取，无法复制路径。';
+  return assetCopyPath(asset) ? '' : '此素材没有可用的 Windows 共享路径。';
 }
 
 function paintCopyButton(button, asset) {
   const blocked = copyBlockedMessage(asset);
   button.disabled = Boolean(blocked);
   button.dataset.blocked = String(Boolean(blocked));
-  button.title = blocked || asset.absolute;
+  button.title = blocked || assetCopyPath(asset);
   if (blocked && button.classList.contains('is-copied')) {
     button.classList.remove('is-copied');
     button.replaceChildren(icon('copy'), element('span', '', '复制路径'));
@@ -657,7 +663,7 @@ function paintDetailPath(group, asset) {
   const blocked = copyBlockedMessage(asset);
   const input = group.querySelector('input');
   const message = group.querySelector('.detail-path-message');
-  input.value = input.title = blocked ? '' : asset.absolute;
+  input.value = input.title = blocked ? '' : assetCopyPath(asset);
   input.hidden = Boolean(blocked);
   message.textContent = blocked;
   message.hidden = !blocked;
@@ -677,7 +683,7 @@ function applyAssetFeedback(asset, feedback) {
     if (node.classList.contains('feedback-button')) paintFeedbackButton(node, asset);
     else if (node.classList.contains('copy-button')) paintCopyButton(node, asset);
     else if (node.classList.contains('revision-status')) paintRevisionStatus(node, asset);
-    else node.title = copyBlockedMessage(asset) ? asset.name : absolute;
+    else node.title = copyBlockedMessage(asset) ? asset.name : assetCopyPath(asset);
   }
   const pathGroup = detailBody.querySelector('.detail-path');
   if (pathGroup?.dataset.assetPath === absolute) paintDetailPath(pathGroup, asset);
@@ -690,7 +696,7 @@ async function copyPath(asset, button) {
     const current = state.images.find(entry => entry.absolute === asset.absolute) ?? asset;
     if (copyBlockedMessage(current)) return;
     const route = 'copy' + current.url.slice('/image'.length);
-    ({ path } = await api(route));
+    ({ path } = await api(route, windowsClient ? { platform: 'windows' } : undefined));
     const latest = state.images.find(entry => entry.absolute === asset.absolute) ?? asset;
     if (copyBlockedMessage(latest)) return;
   } catch (error) {
