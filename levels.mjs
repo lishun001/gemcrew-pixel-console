@@ -5,6 +5,7 @@ import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'no
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual, promisify } from 'node:util';
+import { createCompetitorCatalog } from './competitor-catalog.mjs';
 import { httpError, readBody } from './http.mjs';
 
 const runCommand = promisify(execFile);
@@ -38,12 +39,19 @@ async function writeAtomic(file, content) {
 }
 
 async function streamFile(response, filename, contentType) {
+  if (response.destroyed) return;
   const file = await open(filename, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
     if (!info.isFile()) throw httpError(404, '找不到文件。');
+    if (response.destroyed) return;
     response.writeHead(200, { 'Content-Type': contentType, 'Content-Length': info.size });
-    await pipeline(file.createReadStream({ autoClose: false }), response);
+    const stream = file.createReadStream();
+    try {
+      await pipeline(stream, response);
+    } finally {
+      stream.destroy();
+    }
   } finally {
     await file.close();
   }
@@ -64,6 +72,7 @@ export function createLevelConsole({
   const pendingFile = path.join(dataDirectory, 'pending-save.json');
   const imageRoot = path.join(nasMountPoint, 'GemCrew', 'pixel');
   const catalogPath = path.join('GemCrew', 'foodhunt', 'competitor-data.json');
+  const getCompetitorCatalog = createCompetitorCatalog();
   let dataQueue = Promise.resolve();
 
   async function backup(reason) {
@@ -177,6 +186,49 @@ export function createLevelConsole({
     await streamFile(response, source, type);
   }
 
+  async function competitorSource() {
+    const mount = await realpath(nasMountPoint);
+    const source = await realpath(path.join(nasMountPoint, catalogPath));
+    if (source !== path.join(mount, catalogPath)) throw new Error('竞品文件路径无效。');
+    return source;
+  }
+
+  async function serveCompetitorData(response, url) {
+    if (url.pathname === '/levels/api/competitor-data') {
+      try {
+        return await streamFile(response, await competitorSource(), 'application/json; charset=utf-8');
+      } catch {
+        throw httpError(503, '无法读取 NAS 上的竞品关卡数据。');
+      }
+    }
+
+    const isPreview = url.pathname.endsWith('/previews');
+    const ids = url.searchParams.getAll('id');
+    if (isPreview && (!ids.length || ids.length > 64 || ids.some(id => !/^\d{1,9}$/.test(id)))) {
+      throw httpError(400, '竞品预览关卡无效。');
+    }
+
+    let catalog;
+    try {
+      catalog = await getCompetitorCatalog(await competitorSource());
+    } catch {
+      throw httpError(503, '无法读取 NAS 上的竞品关卡数据。');
+    }
+    if (!isPreview) return sendJson(response, 200, catalog.summary);
+    if (url.searchParams.get('revision') !== catalog.summary.revision) {
+      throw httpError(409, '竞品数据已更新，请保存或取消编辑后刷新页面。');
+    }
+    const previews = [];
+    for (const id of new Set(ids.map(Number))) {
+      const pixels = catalog.previews.get(id);
+      if (pixels === undefined) throw httpError(404, '找不到竞品关卡。');
+      // 像素数组已在后台完成 JSON 编码，直接拼接本批次。
+      previews.push(`[${id},${pixels}]`);
+    }
+    response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+    return response.end(`[${previews.join(',')}]`);
+  }
+
   return async function handleLevels(request, response, url) {
     const route = url.pathname;
     const method = request.method;
@@ -223,15 +275,10 @@ export function createLevelConsole({
       return sendJson(response, 200, { mounted, directoryAvailable, imageRoot });
     }
     if (route === '/levels/api/image') return serveImage(response, url.searchParams.get('path'));
-    if (route === '/levels/api/competitor-data') {
-      try {
-        const mount = await realpath(nasMountPoint);
-        const source = await realpath(path.join(nasMountPoint, catalogPath));
-        if (source !== path.join(mount, catalogPath)) throw new Error('竞品文件路径无效。');
-        return await streamFile(response, source, 'application/json; charset=utf-8');
-      } catch {
-        throw httpError(503, '无法读取 NAS 上的竞品关卡数据。');
-      }
+    if (route === '/levels/api/competitor-data' ||
+        route === '/levels/api/competitor-data/summary' ||
+        route === '/levels/api/competitor-data/previews') {
+      return await serveCompetitorData(response, url);
     }
 
     throw httpError(404, '找不到关卡接口。');

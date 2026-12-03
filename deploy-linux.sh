@@ -67,8 +67,8 @@ runuser -u "$app_user" -- "$node_bin" -e '
   if (!require("node:net").isIPv4(host) || host === "0.0.0.0") process.exitCode = 1;
 ' "$listen_host" || fail 'LAN_HOST 必须是服务器网卡的具体 IPv4 地址。'
 runuser -u "$app_user" -- test -w "$project_dir" || fail '应用用户需要写入项目目录，以保存 used-assets.json。'
-for file in server.mjs http.mjs site-auth.mjs levels.mjs public/index.html public/app.js public/styles.css public/console.css public/storage-usage.js \
-  public/levels/{index.html,app.js,style.css,competitor.html,competitor.js,关卡导入模板.csv}; do
+for file in server.mjs http.mjs site-auth.mjs levels.mjs competitor-catalog.mjs public/index.html public/app.js public/styles.css public/console.css public/storage-usage.js \
+  public/levels/{index.html,app.js,style.css,render-cards.js,competitor.html,competitor.js,关卡导入模板.csv}; do
   runuser -u "$app_user" -- test -r "$project_dir/$file" || fail "应用用户无法读取 ${file}。"
 done
 level_data=$project_dir/level-data

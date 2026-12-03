@@ -96,6 +96,7 @@
 }
 
 .gallery { min-width: 0; }
+.gallery .scan-warning { margin: 0 0 12px; color: var(--danger); }
 .gallery-head { min-height: 39px; flex-wrap: wrap; margin-bottom: 15px; }
 .gallery-head h2 {
   display: flex;

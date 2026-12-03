@@ -1,3 +1,5 @@
+import { renderCards } from './render-cards.js';
+
 const $ = id => document.getElementById(id);
 let levels = {};
 let editing = false, draft = [], dragged = null, editSnapshot = '';
@@ -14,15 +16,16 @@ function updateOptions() {
   $('colors').replaceChildren(new Option('全部颜色数', ''), ...colors.map(c => new Option(`${c} 色`, c)));
   if (colors.includes(current)) $('colors').value = current;
 }
-function render() {
+function render({ progressive = false } = {}) {
   const color = $('colors').value, mode = $('mode').value, planning = $('planning').value;
   $('configured').innerHTML = `${Object.values(levels).filter(entry => pathOf(entry)).length} <em>/ 1500</em>`;
-  $('grid').replaceChildren();
-  let count = 0;
+  const rows = [];
   for (let i = 1; i <= 1500; i++) {
     const entry = editing ? draft[i-1] : (levels[i] || ''), path = pathOf(entry), m = meta(path);
     if ((color && m.color !== color) || (mode && m.mode !== mode) || (planning && (!path || (planning === 'done') !== hasLevelInfo(entry)))) continue;
-    count++;
+    rows.push({ i, entry, path, m });
+  }
+  renderCards($('grid'), rows, ({ i, entry, path, m }) => {
     const card = document.createElement('article'); card.className = 'card';
     if (editing) {
       card.classList.add('editing'); card.draggable = true;
@@ -41,9 +44,10 @@ function render() {
     const body = document.createElement('div'); body.className = 'card-body';
     const title = document.createElement('div'); title.className = 'card-title'; const label = document.createElement('div'); label.textContent = `第 ${i} 关`; if (path) label.classList.add(hasLevelInfo(entry) ? 'level-filled' : 'level-unfilled'); if (path && !editing) { label.classList.add('level-link'); label.setAttribute('role','button'); label.tabIndex=0; label.setAttribute('aria-label', `录入第 ${i} 关信息`); label.onclick = () => openDetails(i,entry); label.onkeydown = e => { if (e.key==='Enter' || e.key===' ') {e.preventDefault(); openDetails(i,entry);} }; } if (path) { const info = document.createElement('button'); info.type='button'; info.className='info-button'; info.textContent='ⓘ'; info.setAttribute('aria-label', `查看第 ${i} 关信息`); info.onclick = e => { e.stopPropagation(); openInfo(i, entry); }; label.append(info); } const details = document.createElement('div'); details.className='card-details'; if(path){ const cells=document.createElement('span');cells.textContent=m.cells ? `${m.cells} 格` : '格数未知';details.append(cells); const difficulty=typeof entry==='object' && entry ? entry.actualDifficulty : ''; const difficultyNames={'无卡点':'easy','微难':'mild','困难':'hard','超级难':'super','变态难':'extreme'}; if(difficulty){const badge=document.createElement('span');badge.className='difficulty-badge difficulty-'+(difficultyNames[difficulty] || 'unknown');badge.textContent=difficulty;details.append(badge);} const color=document.createElement('span');color.textContent=m.color ? `${m.color} 色` : '颜色未知';details.append(color); } title.append(label); body.append(title, details);
     if (path) { const feedback=document.createElement('button'); feedback.type='button'; feedback.className='feedback-button'; const pending=typeof entry==='object' && entry && Array.isArray(entry.feedback) && entry.feedback.some(item=>!item.review || !['已修改','不修改'].includes(item.review.status)); feedback.textContent='关卡反馈'; if(pending) {const dot=document.createElement('span');dot.className='feedback-dot';dot.setAttribute('aria-label','有待确认反馈');feedback.append(dot);} feedback.disabled=editing; feedback.onclick=()=>openFeedback(i,entry); body.append(feedback); } else if (!editing) { if(entry && typeof entry === 'object' && entry.imageNote) { const noteText=document.createElement('div'); noteText.className='image-note-preview'; noteText.textContent=entry.imageNote; body.append(noteText); } const note=document.createElement('button');note.type='button';note.className='feedback-button image-note-button';note.textContent='图片备注';note.onclick=()=>openImageNote(i,entry);body.append(note); }
-    card.append(wrap,body); $('grid').append(card);
-  }
-  $('count').textContent = `策划已完成：${Object.values(levels).filter(entry => pathOf(entry) && hasLevelInfo(entry)).length} 关`; $('empty').hidden = count !== 0;
+    card.append(wrap,body);
+    return card;
+  }, progressive);
+  $('count').textContent = `策划已完成：${Object.values(levels).filter(entry => pathOf(entry) && hasLevelInfo(entry)).length} 关`; $('empty').hidden = rows.length !== 0;
 }
 let infoId = null, infoEntry = null;
 function openInfo(id, entry) {
@@ -231,7 +235,7 @@ $('edit-done').onclick = async () => {
 };
 $('colors').onchange = $('mode').onchange = $('planning').onchange = render;
 $('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; render(); };
-fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render()}).catch(()=>{render(); alert('无法读取关卡数据，请刷新页面或重新登录。')});
+fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render({ progressive: true })}).catch(()=>{render({ progressive: true }); alert('无法读取关卡数据，请刷新页面或重新登录。')});
 
 let historyRecords=[];
 const historyNames={'single-entry':'单条录入或覆盖','csv-import':'CSV 批量导入','edit-info':'修改关卡信息','level-feedback':'提交关卡反馈','compare-review':'1v1关卡确认','planner-review':'策划确认','image-note':'修改图片备注','reorder-delete':'排序或删除','save':'保存关卡'};

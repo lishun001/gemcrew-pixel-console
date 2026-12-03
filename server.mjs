@@ -69,6 +69,7 @@ const publicFiles = new Map([
   ['/levels/', ['levels/index.html', 'text/html; charset=utf-8']],
   ['/levels/competitor.html', ['levels/competitor.html', 'text/html; charset=utf-8']],
   ['/levels/style.css', ['levels/style.css', 'text/css; charset=utf-8']],
+  ['/levels/render-cards.js', ['levels/render-cards.js', 'text/javascript; charset=utf-8']],
   ['/levels/app.js', ['levels/app.js', 'text/javascript; charset=utf-8']],
   ['/levels/competitor.js', ['levels/competitor.js', 'text/javascript; charset=utf-8']],
   ['/levels/' + encodeURIComponent('关卡导入模板.csv'), ['levels/关卡导入模板.csv', 'text/csv; charset=utf-8']],
@@ -623,6 +624,7 @@ async function scanFolder(folder, recursive, response) {
 }
 
 async function serveImage(response, scanId, index) {
+  if (response.destroyed) return;
   const scan = scans.get(scanId);
   const asset = scan?.images[index];
   if (!asset) return sendJson(response, 404, { error: '图片已失效，请刷新目录。' });
@@ -657,15 +659,22 @@ async function serveImage(response, scanId, index) {
     return;
   }
 
+  if (response.destroyed) return;
   const file = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
     if (!info.isFile()) return sendJson(response, 404, { error: '图片已移除。' });
+    if (response.destroyed) return;
     response.writeHead(200, {
       'Content-Type': type,
       'Content-Length': info.size,
     });
-    await pipeline(file.createReadStream({ autoClose: false }), response);
+    const stream = file.createReadStream();
+    try {
+      await pipeline(stream, response);
+    } finally {
+      stream.destroy();
+    }
   } finally {
     await file.close();
   }

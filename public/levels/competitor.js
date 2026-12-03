@@ -1,5 +1,93 @@
-const $=id=>document.getElementById(id);let catalog=[],palette={},observer,ownLevels={},comparison=false,showDetails=false,editing=false,editRevision=null,editDraft=[],dragIndex=null,addId=null,unlockClicks=0,unlockTimer=null;function render(){if(observer)observer.disconnect();$('competitor-grid').replaceChildren();let count=0;observer=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting){const canvas=e.target,level=catalog[Number(canvas.dataset.index)],ctx=canvas.getContext('2d');canvas.width=level.width;canvas.height=level.height;for(const [id,color] of level.pixels){ctx.fillStyle=palette[color]||'#777';ctx.fillRect(id%level.width,level.height-1-Math.floor(id/level.width),1,1);}observer.unobserve(canvas);}}),{rootMargin:'500px'});catalog.forEach((level,index)=>{let mode=level.active===level.width*level.height?'full':'shape';if($('competitor-colors').value && +$('competitor-colors').value!==level.colors || $('competitor-mode').value && $('competitor-mode').value!==mode)return;count++;let card=document.createElement('article');card.className='card';let wrap=document.createElement('div');wrap.className='image-wrap';let canvas=document.createElement('canvas');canvas.dataset.index=index;canvas.setAttribute('aria-label',`第 ${level.id} 关图片`);canvas.className='competitor-canvas';wrap.append(canvas);let body=document.createElement('div');body.className='card-body';let title=document.createElement('div');title.className='card-title';let name=document.createElement('div');name.textContent=`第 ${level.id} 关`;let info=document.createElement('button');info.className='info-button';info.textContent='ⓘ';info.setAttribute('aria-label',`查看第 ${level.id} 关信息`);info.onclick=()=>{$('competitor-title').textContent=`第 ${level.id} 关信息`;$('competitor-cells').textContent=level.active;$('competitor-size').textContent=`${level.width} × ${level.height}`;$('competitor-color').textContent=`${level.colors} 色`;$('competitor-info').showModal();};name.append(info);title.append(name);let details=document.createElement('div');details.className='card-details';details.textContent=`${level.active} 格　${level.colors} 色`;body.append(title,details);card.append(wrap,body);if(comparison){const pair=document.createElement('section');pair.className='compare-pair';const heading=document.createElement('div');heading.className='compare-heading';const headingText=document.createElement('span');headingText.textContent=`第 ${level.id} 关`;const displayed=editing ? editDraft[level.id-1] : ownLevels[level.id];const review=displayed?.compareReview;const reviewButton=document.createElement('button');reviewButton.type='button';reviewButton.className='compare-review-button '+(review?.status||'unselected');reviewButton.textContent=review?.status==='confirmed'?'✓':review?.status==='revision'?'✎':review?.status==='modified'?'改':'?';reviewButton.setAttribute('aria-label',`第 ${level.id} 关确认状态：${review?.status==='confirmed'?'已确认':review?.status==='revision'?'待修改':review?.status==='modified'?'已修改':'待定'}`);reviewButton.title=reviewButton.getAttribute('aria-label');reviewButton.disabled=editing;reviewButton.onclick=()=>openCompareReview(level.id);const reviewGroup=document.createElement('div');reviewGroup.className='compare-review-group';if(review?.status==='revision' && review.note){const note=document.createElement('span');note.className='compare-review-note';note.textContent=review.note;note.title=review.note;reviewGroup.append(note);}reviewGroup.append(reviewButton);heading.append(headingText,reviewGroup);pair.append(heading);const columns=document.createElement('div');columns.className='compare-columns';const own=document.createElement('div');own.className='compare-side';const ownLabel=document.createElement('div');ownLabel.className='compare-label';ownLabel.textContent='GEMCREW';const ownWrap=document.createElement('div');ownWrap.className='image-wrap';const entry=displayed,path=typeof entry==='string'?entry:entry?.path;if(path){const img=document.createElement('img');img.loading='lazy';img.alt=`GemCrew 第 ${level.id} 关`;img.src='/levels/api/image?path='+encodeURIComponent(path);img.onerror=()=>{img.remove();const msg=document.createElement('span');msg.className='placeholder';msg.textContent='图片无法读取';ownWrap.append(msg);};ownWrap.append(img);}else{const msg=document.createElement('span');msg.className='placeholder';msg.textContent='暂未配置图片';ownWrap.append(msg);}if(editing && level.id<=1500){ownWrap.classList.add('compare-edit-target');ownWrap.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='move';};ownWrap.ondrop=e=>{e.preventDefault();if(dragIndex===null||dragIndex===level.id-1)return;const moved=editDraft.splice(dragIndex,1)[0];editDraft.splice(level.id-1,0,moved);dragIndex=null;const y=window.scrollY;render();window.scrollTo(0,y);};if(path){ownWrap.draggable=true;ownWrap.ondragstart=e=>{dragIndex=level.id-1;e.dataTransfer.setData('text/plain',String(dragIndex));e.dataTransfer.effectAllowed='move';};ownWrap.ondragend=()=>{dragIndex=null;};}else{ownWrap.setAttribute('role','button');ownWrap.tabIndex=0;ownWrap.setAttribute('aria-label',`添加第 ${level.id} 关图片`);ownWrap.onclick=()=>openCompareAdd(level.id);ownWrap.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCompareAdd(level.id);}};}}own.append(ownLabel,ownWrap);let note=null;if(entry && typeof entry==='object' && entry.imageNote){note=document.createElement('div');note.className='compare-image-note';const label=document.createElement('strong');label.textContent='图片备注';const content=document.createElement('div');content.textContent=entry.imageNote;note.append(label,content);}const parts=(path||'').split('/').pop().replace(/\.[^.]+$/,'').split('_');const valid=parts[0]==='pattern' && /^\d+$/.test(parts[2]||'') && /^\d+$/.test(parts[3]||'') && /^\d+$/.test(parts[4]||'') && /^\d+$/.test(parts[5]||'');own.append(compareDetails(valid?parts[2]:path?'无法识别':'未配置',valid?`${parts[3]} × ${parts[4]}`:path?'无法识别':'未配置',valid?`${parts[5]} 色`:path?'无法识别':'未配置'));if(note)own.append(note);const competitor=document.createElement('div');competitor.className='compare-side';const compLabel=document.createElement('div');compLabel.className='compare-label';compLabel.textContent='竞品';competitor.append(compLabel,wrap);competitor.append(compareDetails(level.active,`${level.width} × ${level.height}`,`${level.colors} 色`));columns.append(own,competitor);pair.append(columns);$('competitor-grid').append(pair);}else $('competitor-grid').append(card);observer.observe(canvas);});$('competitor-count').textContent=`${count} 关`;$('competitor-empty').hidden=count!==0;}
-$('competitor-close').onclick=$('competitor-back').onclick=()=>$('competitor-info').close();$('competitor-colors').onchange=$('competitor-mode').onchange=render;$('reset-competitor').onclick=()=>{$('competitor-colors').value='';$('competitor-mode').value='';render();};$('competitor-clean').onclick=()=>{let active=$('competitor-grid').classList.toggle('clean-view');$('competitor-clean').setAttribute('aria-pressed',String(active));$('competitor-clean').textContent=active?'退出纯净模式':'纯净模式';};fetch('/levels/api/competitor-data',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{catalog=data.levels;palette=data.palette;[...new Set(catalog.map(x=>x.colors))].sort((a,b)=>a-b).forEach(n=>$('competitor-colors').add(new Option(`${n} 色`,n)));render();}).catch(()=>{$('competitor-count').textContent='加载失败';$('competitor-empty').hidden=false;$('competitor-empty').textContent='无法读取 NAS 上的竞品数据，请检查 NAS 连接及 GemCrew/foodhunt/competitor-data.json 文件。';});
+import { renderCards } from './render-cards.js';
+
+const $=id=>document.getElementById(id);let catalog=[],palette={},observer,ownLevels={},comparison=false,showDetails=false,editing=false,editRevision=null,editDraft=[],dragIndex=null,addId=null,unlockClicks=0,unlockTimer=null;
+let catalogRevision;
+const previewPixels = new Map();
+const previewLoads = new Map();
+const previewsPerRequest = 64;
+
+async function requestPreviewBatch(ids) {
+  try {
+    const params = new URLSearchParams({ revision: catalogRevision });
+    for (const id of ids) params.append('id', id);
+    const response = await fetch('/levels/api/competitor-data/previews?' + params);
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || '无法加载竞品图片，请刷新页面。');
+    for (const [id, pixels] of result) previewPixels.set(id, pixels);
+  } finally {
+    for (const id of ids) previewLoads.delete(id);
+  }
+}
+
+async function loadVisiblePreviews(canvases) {
+  const missing = [];
+  const existing = new Set();
+  const visible = canvases.map(canvas => ({ canvas, level: catalog[Number(canvas.dataset.index)] }));
+  for (const id of new Set(visible.map(({ level }) => Number(level.id)))) {
+    if (previewPixels.has(id)) continue;
+    if (previewLoads.has(id)) existing.add(previewLoads.get(id));
+    else missing.push(id);
+  }
+  for (let index = 0; index < missing.length; index += previewsPerRequest) {
+    const batch = missing.slice(index, index + previewsPerRequest);
+    const request = requestPreviewBatch(batch);
+    for (const id of batch) previewLoads.set(id, request);
+    existing.add(request);
+  }
+  await Promise.all(existing);
+
+  for (const { canvas, level } of visible) {
+    if (!canvas.isConnected) continue;
+    canvas.width = level.width;
+    canvas.height = level.height;
+    const context = canvas.getContext('2d');
+    for (const [pixel, color] of previewPixels.get(Number(level.id))) {
+      context.fillStyle = palette[color] || '#777';
+      context.fillRect(pixel % level.width, level.height - 1 - Math.floor(pixel / level.width), 1, 1);
+    }
+  }
+}
+
+function render({ progressive = false } = {}) {
+  observer?.disconnect();
+  const error = $('competitor-preview-error');
+  error.hidden = true;
+  const currentObserver = new IntersectionObserver(entries => {
+    const canvases = [];
+    for (const entry of entries) {
+      if (entry.isIntersecting) {
+        currentObserver.unobserve(entry.target);
+        canvases.push(entry.target);
+      }
+    }
+    if (!canvases.length) return;
+    loadVisiblePreviews(canvases).catch(reason => {
+      if (observer !== currentObserver) return;
+      error.textContent = reason.message || '无法加载竞品图片，请刷新页面。';
+      error.hidden = false;
+    });
+  }, { rootMargin: '350px' });
+  observer = currentObserver;
+  const colors = $('competitor-colors').value;
+  const mode = $('competitor-mode').value;
+  const rows = [];
+  catalog.forEach((level, index) => {
+    const levelMode = level.active === level.width * level.height ? 'full' : 'shape';
+    if ((!colors || Number(colors) === level.colors) && (!mode || mode === levelMode)) {
+      rows.push({ level, index });
+    }
+  });
+  renderCards($('competitor-grid'), rows, ({ level, index }) => {
+    let card=document.createElement('article');card.className='card';let wrap=document.createElement('div');wrap.className='image-wrap';let canvas=document.createElement('canvas');canvas.dataset.index=index;canvas.setAttribute('aria-label',`第 ${level.id} 关图片`);canvas.className='competitor-canvas';wrap.append(canvas);let body=document.createElement('div');body.className='card-body';let title=document.createElement('div');title.className='card-title';let name=document.createElement('div');name.textContent=`第 ${level.id} 关`;let info=document.createElement('button');info.className='info-button';info.textContent='ⓘ';info.setAttribute('aria-label',`查看第 ${level.id} 关信息`);info.onclick=()=>{$('competitor-title').textContent=`第 ${level.id} 关信息`;$('competitor-cells').textContent=level.active;$('competitor-size').textContent=`${level.width} × ${level.height}`;$('competitor-color').textContent=`${level.colors} 色`;$('competitor-info').showModal();};name.append(info);title.append(name);let details=document.createElement('div');details.className='card-details';details.textContent=`${level.active} 格　${level.colors} 色`;body.append(title,details);card.append(wrap,body);if(comparison){const pair=document.createElement('section');pair.className='compare-pair';const heading=document.createElement('div');heading.className='compare-heading';const headingText=document.createElement('span');headingText.textContent=`第 ${level.id} 关`;const displayed=editing ? editDraft[level.id-1] : ownLevels[level.id];const review=displayed?.compareReview;const reviewButton=document.createElement('button');reviewButton.type='button';reviewButton.className='compare-review-button '+(review?.status||'unselected');reviewButton.textContent=review?.status==='confirmed'?'✓':review?.status==='revision'?'✎':review?.status==='modified'?'改':'?';reviewButton.setAttribute('aria-label',`第 ${level.id} 关确认状态：${review?.status==='confirmed'?'已确认':review?.status==='revision'?'待修改':review?.status==='modified'?'已修改':'待定'}`);reviewButton.title=reviewButton.getAttribute('aria-label');reviewButton.disabled=editing;reviewButton.onclick=()=>openCompareReview(level.id);const reviewGroup=document.createElement('div');reviewGroup.className='compare-review-group';if(review?.status==='revision' && review.note){const note=document.createElement('span');note.className='compare-review-note';note.textContent=review.note;note.title=review.note;reviewGroup.append(note);}reviewGroup.append(reviewButton);heading.append(headingText,reviewGroup);pair.append(heading);const columns=document.createElement('div');columns.className='compare-columns';const own=document.createElement('div');own.className='compare-side';const ownLabel=document.createElement('div');ownLabel.className='compare-label';ownLabel.textContent='GEMCREW';const ownWrap=document.createElement('div');ownWrap.className='image-wrap';const entry=displayed,path=typeof entry==='string'?entry:entry?.path;if(path){const img=document.createElement('img');img.loading='lazy';img.alt=`GemCrew 第 ${level.id} 关`;img.src='/levels/api/image?path='+encodeURIComponent(path);img.onerror=()=>{img.remove();const msg=document.createElement('span');msg.className='placeholder';msg.textContent='图片无法读取';ownWrap.append(msg);};ownWrap.append(img);}else{const msg=document.createElement('span');msg.className='placeholder';msg.textContent='暂未配置图片';ownWrap.append(msg);}if(editing && level.id<=1500){ownWrap.classList.add('compare-edit-target');ownWrap.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='move';};ownWrap.ondrop=e=>{e.preventDefault();if(dragIndex===null||dragIndex===level.id-1)return;const moved=editDraft.splice(dragIndex,1)[0];editDraft.splice(level.id-1,0,moved);dragIndex=null;const y=window.scrollY;render();window.scrollTo(0,y);};if(path){ownWrap.draggable=true;ownWrap.ondragstart=e=>{dragIndex=level.id-1;e.dataTransfer.setData('text/plain',String(dragIndex));e.dataTransfer.effectAllowed='move';};ownWrap.ondragend=()=>{dragIndex=null;};}else{ownWrap.setAttribute('role','button');ownWrap.tabIndex=0;ownWrap.setAttribute('aria-label',`添加第 ${level.id} 关图片`);ownWrap.onclick=()=>openCompareAdd(level.id);ownWrap.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCompareAdd(level.id);}};}}own.append(ownLabel,ownWrap);let note=null;if(entry && typeof entry==='object' && entry.imageNote){note=document.createElement('div');note.className='compare-image-note';const label=document.createElement('strong');label.textContent='图片备注';const content=document.createElement('div');content.textContent=entry.imageNote;note.append(label,content);}const parts=(path||'').split('/').pop().replace(/\.[^.]+$/,'').split('_');const valid=parts[0]==='pattern' && /^\d+$/.test(parts[2]||'') && /^\d+$/.test(parts[3]||'') && /^\d+$/.test(parts[4]||'') && /^\d+$/.test(parts[5]||'');own.append(compareDetails(valid?parts[2]:path?'无法识别':'未配置',valid?`${parts[3]} × ${parts[4]}`:path?'无法识别':'未配置',valid?`${parts[5]} 色`:path?'无法识别':'未配置'));if(note)own.append(note);const competitor=document.createElement('div');competitor.className='compare-side';const compLabel=document.createElement('div');compLabel.className='compare-label';compLabel.textContent='竞品';competitor.append(compLabel,wrap);competitor.append(compareDetails(level.active,`${level.width} × ${level.height}`,`${level.colors} 色`));columns.append(own,competitor);pair.append(columns);currentObserver.observe(canvas);
+    return pair;
+  }
+    currentObserver.observe(canvas);
+    return card;
+  }, progressive);
+  $('competitor-count').textContent = `${rows.length} 关`;
+  $('competitor-empty').hidden = rows.length !== 0;
+}
+$('competitor-close').onclick=$('competitor-back').onclick=()=>$('competitor-info').close();$('competitor-colors').onchange=$('competitor-mode').onchange=render;$('reset-competitor').onclick=()=>{$('competitor-colors').value='';$('competitor-mode').value='';render();};$('competitor-clean').onclick=()=>{let active=$('competitor-grid').classList.toggle('clean-view');$('competitor-clean').setAttribute('aria-pressed',String(active));$('competitor-clean').textContent=active?'退出纯净模式':'纯净模式';};fetch('/levels/api/competitor-data/summary').then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{catalog=data.levels;palette=data.palette;catalogRevision=data.revision;[...new Set(catalog.map(x=>x.colors))].sort((a,b)=>a-b).forEach(n=>$('competitor-colors').add(new Option(`${n} 色`,n)));render({ progressive: true });}).catch(()=>{$('competitor-count').textContent='加载失败';$('competitor-empty').hidden=false;$('competitor-empty').textContent='无法读取 NAS 上的竞品数据，请检查 NAS 连接及 GemCrew/foodhunt/competitor-data.json 文件。';});
 
 $('compare-mode').onclick=async()=>{if(editing)return;if(!comparison){try{const response=await fetch('/levels/api/levels',{cache:'no-store'});if(!response.ok)throw Error();ownLevels=await response.json();}catch{alert('无法读取 GemCrew 关卡数据，请重新登录或检查服务。');return;}}comparison=!comparison;if(!comparison){$('competitor-edit').hidden=true;unlockClicks=0;}$('compare-info-controls').hidden=!comparison;$('competitor-grid').classList.toggle('compare-grid',comparison);$('competitor-grid').classList.toggle('compare-show-details',comparison && showDetails);$('compare-mode').setAttribute('aria-pressed',String(comparison));$('compare-mode').textContent=comparison?'退出 1v1 对比':'1v1 关卡图对比';render();};
 
