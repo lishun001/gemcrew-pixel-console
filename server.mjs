@@ -9,6 +9,9 @@ import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pipeline } from 'node:stream/promises';
+import { redirect } from './http.mjs';
+import { createLevelConsole } from './levels.mjs';
+import { createSiteAuth } from './site-auth.mjs';
 
 const port = Number(process.env.PORT ?? 4173);
 const listenHost = process.env.LAN_HOST ?? '127.0.0.1';
@@ -52,15 +55,63 @@ const macImageTypes = new Set([
   '.tif', '.tiff', '.psd', '.heic', '.heif', '.tga', '.icns', '.jxl',
   '.jp2', '.dds', '.exr', '.dng',
 ]);
+const consoleTabs = new Map([
+  ['/', '像素素材库'],
+  ['/levels/', '关卡管理'],
+  ['/levels/competitor.html', '竞品关卡'],
+]);
 const publicFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/console.css', ['console.css', 'text/css; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
+  ['/levels/', ['levels/index.html', 'text/html; charset=utf-8']],
+  ['/levels/competitor.html', ['levels/competitor.html', 'text/html; charset=utf-8']],
+  ['/levels/style.css', ['levels/style.css', 'text/css; charset=utf-8']],
+  ['/levels/app.js', ['levels/app.js', 'text/javascript; charset=utf-8']],
+  ['/levels/competitor.js', ['levels/competitor.js', 'text/javascript; charset=utf-8']],
+  ['/levels/' + encodeURIComponent('关卡导入模板.csv'), ['levels/关卡导入模板.csv', 'text/csv; charset=utf-8']],
 ]);
+
+const levelDataDirectory = process.env.LEVEL_DATA_DIR ?
+  path.resolve(process.env.LEVEL_DATA_DIR) : fileURLToPath(new URL('./level-data/', import.meta.url));
+const siteAuth = createSiteAuth(path.join(levelDataDirectory, 'password.sha256'), consoleTabs);
 
 function sendJson(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
+}
+
+const levelMountPoint = linuxNasMountPoint || '/Volumes/ArtPuzzle';
+const handleLevels = createLevelConsole({
+  dataDirectory: levelDataDirectory,
+  nasMountPoint: levelMountPoint,
+  async nasIsMounted() {
+    if (isMac) return (await readSmbMounts()).some(mount => mount.folder === levelMountPoint);
+    if (!linuxNasMountPoint) return false;
+    await connectLinuxNas();
+    return true;
+  },
+  isWithin,
+  sendJson,
+});
+
+function consoleNavigation(current) {
+  const links = [...consoleTabs].map(([href, label]) =>
+    `<a href="${href}"${href === current ? ' aria-current="page"' : ''}>${label}</a>`).join('\n');
+  return `<header class="console-bar">
+    <div class="console-bar-inner">
+      <a class="console-brand" href="/">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M10 2h4v4h4v4h4v4h-4v4h-4v4h-4v-4H6v-4H2v-4h4V6h4z"/>
+        </svg>
+        GemCrew
+      </a>
+      <nav class="console-nav" aria-label="控制台功能">
+        ${links}
+      </nav>
+    </div>
+  </header>`;
 }
 
 function isWithin(root, item) {
@@ -548,7 +599,6 @@ async function serveImage(response, scanId, index) {
       response.writeHead(200, {
         'Content-Type': 'image/png',
         'Content-Length': content.length,
-        'Cache-Control': 'private, max-age=300',
       });
       response.end(content);
     } catch {
@@ -566,7 +616,6 @@ async function serveImage(response, scanId, index) {
     response.writeHead(200, {
       'Content-Type': type,
       'Content-Length': info.size,
-      'Cache-Control': 'private, max-age=300',
     });
     await pipeline(file.createReadStream({ autoClose: false }), response);
   } finally {
@@ -590,6 +639,22 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 403, { error: '请通过服务配置的地址访问。' });
     }
     const url = new URL(request.url, 'http://127.0.0.1');
+    const route = url.pathname;
+    if (route === '/login') return await siteAuth.handleLogin(request, response, url);
+    if (request.method === 'GET' && route === '/levels') return redirect(response, '/levels/');
+    if (request.method === 'GET' && route === '/levels/login') {
+      const next = url.searchParams.get('next');
+      return redirect(response, '/login?next=' + encodeURIComponent(consoleTabs.has(next) ? next : '/levels/'));
+    }
+    if (!(route === '/console.css' && request.method === 'GET') && !siteAuth.hasSession(request)) {
+      if (request.method === 'GET' && consoleTabs.has(route)) {
+        return redirect(response, route === '/' ? '/login' : '/login?next=' + encodeURIComponent(route));
+      }
+      return sendJson(response, 401, { error: '请先登录 GemCrew 控制台。' });
+    }
+    if (route.startsWith('/levels/api/')) {
+      return await handleLevels(request, response, url);
+    }
     if (url.pathname.startsWith('/api/') && request.headers['x-gemcrew-console'] !== '1') {
       return sendJson(response, 403, { error: '请通过素材库页面访问。' });
     }
@@ -637,12 +702,14 @@ const server = createServer(async (request, response) => {
       response.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
       return await serveImage(response, image[1], Number(image[2]));
     }
-    const staticFile = publicFiles.get(url.pathname);
+    const staticFile = publicFiles.get(route);
     if (staticFile) {
       const [file, type] = staticFile;
-      const content = await readFile(path.join(publicFolder, file));
+      const bytes = await readFile(path.join(publicFolder, file));
+      const content = consoleTabs.has(route) ?
+        bytes.toString('utf8').replace('<!-- console-nav -->', consoleNavigation(route)) : bytes;
       response.setHeader('Content-Security-Policy',
-        "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+        "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
       response.writeHead(200, { 'Content-Type': type });
       return response.end(content);
     }
@@ -670,5 +737,5 @@ server.on('error', error => {
   process.exitCode = 1;
 });
 server.listen(port, listenHost, () => {
-  console.log('GemCrew 像素素材库：http://' + listenHost + ':' + server.address().port);
+  console.log('GemCrew 控制台：http://' + listenHost + ':' + server.address().port);
 });

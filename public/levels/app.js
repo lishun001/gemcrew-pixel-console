@@ -1,0 +1,301 @@
+const $ = id => document.getElementById(id);
+let levels = {};
+let editing = false, draft = [], dragged = null, editSnapshot = '';
+function pathOf(entry) { return typeof entry === 'string' ? entry : (entry && typeof entry.path === 'string' ? entry.path : ''); }
+function hasLevelInfo(entry) { return entry !== null && typeof entry === 'object' && /^\d+$/.test(String(entry.actualLevelId ?? '').trim()); }
+function meta(path) {
+  const name = path.split('/').pop() || '';
+  const parts = name.replace(/\.[^.]+$/, '').split('_');
+  return { name, cells: /^\d+$/.test(parts[2] || '') && parts[0] === 'pattern' ? parts[2] : '', width: /^\d+$/.test(parts[3] || '') && parts[0] === 'pattern' ? parts[3] : '', height: /^\d+$/.test(parts[4] || '') && parts[0] === 'pattern' ? parts[4] : '', mode: parts[0] === 'pattern' && ['shape','full'].includes(parts[1]) ? parts[1] : '', color: parts[0] === 'pattern' && /^\d+$/.test(parts[5] || '') ? parts[5] : '' };
+}
+function updateOptions() {
+  const current = $('colors').value;
+  const colors = [...new Set(Object.values(levels).filter(Boolean).map(p => meta(pathOf(p)).color).filter(Boolean))].sort((a,b) => Number(a)-Number(b));
+  $('colors').replaceChildren(new Option('全部颜色数', ''), ...colors.map(c => new Option(`${c} 色`, c)));
+  if (colors.includes(current)) $('colors').value = current;
+}
+function render() {
+  const color = $('colors').value, mode = $('mode').value, planning = $('planning').value;
+  $('configured').innerHTML = `${Object.values(levels).filter(entry => pathOf(entry)).length} <em>/ 1500</em>`;
+  $('grid').replaceChildren();
+  let count = 0;
+  for (let i = 1; i <= 1500; i++) {
+    const entry = editing ? draft[i-1] : (levels[i] || ''), path = pathOf(entry), m = meta(path);
+    if ((color && m.color !== color) || (mode && m.mode !== mode) || (planning && (!path || (planning === 'done') !== hasLevelInfo(entry)))) continue;
+    count++;
+    const card = document.createElement('article'); card.className = 'card';
+    if (editing) {
+      card.classList.add('editing'); card.draggable = true;
+      card.ondragstart = e => { dragged = i-1; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i-1)); card.classList.add('dragging'); };
+      card.ondragend = () => { dragged = null; card.classList.remove('dragging'); };
+      card.ondragover = e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; };
+      card.ondrop = e => { e.preventDefault(); if (dragged === null || dragged === i-1) return; const moved = draft.splice(dragged,1)[0]; draft.splice(i-1,0,moved); dragged=null; render(); };
+    }
+    const wrap = document.createElement('div'); wrap.className = 'image-wrap';
+    if (editing && path) { const del = document.createElement('button'); del.type='button'; del.className='delete-card'; del.textContent='删除'; del.onclick = () => { if (confirm(`确定删除第 ${i} 关的图片吗？点击“完成”后生效。`)) { draft[i-1]=''; render(); } }; wrap.append(del); }
+    if (path) {
+      const img = document.createElement('img'); img.alt = `第 ${i} 关图片`; img.loading = 'lazy'; img.src = '/levels/api/image?path=' + encodeURIComponent(path);
+      img.onerror = () => { img.remove(); const error = document.createElement('div'); error.className = 'error'; error.textContent = '图片无法读取，请检查路径'; wrap.append(error); };
+      wrap.prepend(img);
+    } else { const placeholder = document.createElement('div'); placeholder.className = 'placeholder'; placeholder.innerHTML = '<b>＋</b>暂未配置图片'; wrap.prepend(placeholder); if (!editing) { wrap.classList.add('empty-entry'); wrap.setAttribute('role','button'); wrap.setAttribute('tabindex','0'); wrap.setAttribute('aria-label',`为第 ${i} 关录入图片`); wrap.onclick=()=>openEditor(i); wrap.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openEditor(i);}}; } }
+    const body = document.createElement('div'); body.className = 'card-body';
+    const title = document.createElement('div'); title.className = 'card-title'; const label = document.createElement('div'); label.textContent = `第 ${i} 关`; if (path) label.classList.add(hasLevelInfo(entry) ? 'level-filled' : 'level-unfilled'); if (path && !editing) { label.classList.add('level-link'); label.setAttribute('role','button'); label.tabIndex=0; label.setAttribute('aria-label', `录入第 ${i} 关信息`); label.onclick = () => openDetails(i,entry); label.onkeydown = e => { if (e.key==='Enter' || e.key===' ') {e.preventDefault(); openDetails(i,entry);} }; } if (path) { const info = document.createElement('button'); info.type='button'; info.className='info-button'; info.textContent='ⓘ'; info.setAttribute('aria-label', `查看第 ${i} 关信息`); info.onclick = e => { e.stopPropagation(); openInfo(i, entry); }; label.append(info); } const details = document.createElement('div'); details.className='card-details'; if(path){ const cells=document.createElement('span');cells.textContent=m.cells ? `${m.cells} 格` : '格数未知';details.append(cells); const difficulty=typeof entry==='object' && entry ? entry.actualDifficulty : ''; const difficultyNames={'无卡点':'easy','微难':'mild','困难':'hard','超级难':'super','变态难':'extreme'}; if(difficulty){const badge=document.createElement('span');badge.className='difficulty-badge difficulty-'+(difficultyNames[difficulty] || 'unknown');badge.textContent=difficulty;details.append(badge);} const color=document.createElement('span');color.textContent=m.color ? `${m.color} 色` : '颜色未知';details.append(color); } title.append(label); body.append(title, details);
+    if (path) { const feedback=document.createElement('button'); feedback.type='button'; feedback.className='feedback-button'; const pending=typeof entry==='object' && entry && Array.isArray(entry.feedback) && entry.feedback.some(item=>!item.review || !['已修改','不修改'].includes(item.review.status)); feedback.textContent='关卡反馈'; if(pending) {const dot=document.createElement('span');dot.className='feedback-dot';dot.setAttribute('aria-label','有待确认反馈');feedback.append(dot);} feedback.disabled=editing; feedback.onclick=()=>openFeedback(i,entry); body.append(feedback); } else if (!editing) { if(entry && typeof entry === 'object' && entry.imageNote) { const noteText=document.createElement('div'); noteText.className='image-note-preview'; noteText.textContent=entry.imageNote; body.append(noteText); } const note=document.createElement('button');note.type='button';note.className='feedback-button image-note-button';note.textContent='图片备注';note.onclick=()=>openImageNote(i,entry);body.append(note); }
+    card.append(wrap,body); $('grid').append(card);
+  }
+  $('count').textContent = `策划已完成：${Object.values(levels).filter(entry => pathOf(entry) && hasLevelInfo(entry)).length} 关`; $('empty').hidden = count !== 0;
+}
+let infoId = null, infoEntry = null;
+function openInfo(id, entry) {
+  infoId=id; infoEntry=entry; const path=pathOf(entry), m=meta(path), data=typeof entry==='object' && entry ? entry : {};
+  $('info-image-note-wrap').hidden=!data.imageNote; $('info-image-note').textContent=data.imageNote || ''; $('info-level-tag').replaceChildren(); if(data.levelTag){const badge=document.createElement('span');badge.className='level-tag level-tag-'+data.levelTag.replace(/ /g,'-');badge.textContent=data.levelTag;$('info-level-tag').append(badge);} else $('info-level-tag').textContent='未填写'; $('info-actual-difficulty').textContent=data.actualDifficulty || '未填写';
+  $('info-level-skill').textContent=data.levelSkill || '未填写'; $('info-competitor-level').textContent=data.competitorLevel || '未填写';
+  $('info-title').textContent=`第 ${id} 关信息`; $('info-actual-level-id').textContent=data.actualLevelId || '未填写'; $('info-path').textContent=path;
+  $('info-cells').textContent=m.cells || '无法识别'; $('info-size').textContent=m.width && m.height ? `${m.width} × ${m.height}` : '无法识别'; $('info-color').textContent=m.color ? `${m.color} 色` : '无法识别';
+  const selectedMechanisms=Array.isArray(data.mechanism) ? data.mechanism.filter(Boolean) : (data.mechanism ? [data.mechanism] : []);
+  $('info-mechanism-label').textContent=`关卡机制（${selectedMechanisms.length}种）`; $('info-mechanism').replaceChildren();
+  if (!selectedMechanisms.length) $('info-mechanism').textContent='未填写';
+  selectedMechanisms.forEach(name=>{const tag=document.createElement('span');tag.className='mechanism-tag';tag.textContent=name; const index=mechanisms.indexOf(name); const hue=index>=0 ? Math.round(index*360/15) : [...name].reduce((sum,c)=>sum+c.codePointAt(0),0)%360;tag.style.backgroundColor=`hsl(${hue} 34% 24%)`;tag.style.color=`hsl(${hue} 72% 82%)`; $('info-mechanism').append(tag);}); $('info-guide').textContent=data.guide || '未填写'; $('info-picture').textContent=data.picture || '未填写'; $('info-guide').classList.toggle('guide-yes',data.guide==='是'); $('info-picture').classList.toggle('picture-yes',data.picture==='是'); $('info-guide-note-wrap').hidden=data.guide!=='是'; $('info-guide-note').textContent=data.guideNote || '未填写';
+  $('info-dialog').showModal();
+}
+$('info-close').onclick = $('info-cancel').onclick = () => $('info-dialog').close();
+const mechanisms = ['盒子问号贴纸','问号方块（棋盘）','钥匙和锁','饼干覆盖','木板覆盖+锤子','大型目标','管道','方块喷射','冰冻盒子','盒子开关','交换盒子','钳夹','诅咒盒子','合并器','蜘蛛','绑定'];
+let detailsId, detailsEntry;
+function openDetails(id, entry) {
+  detailsId=id; detailsEntry=entry; const data=typeof entry==='object' && entry ? entry : {};
+  $('level-tag').value=data.levelTag || ''; $('actual-difficulty').value=data.actualDifficulty || ''; $('level-skill').value=data.levelSkill || ''; $('competitor-level').value=data.competitorLevel || '';
+  $('details-title').textContent=`第 ${id} 关信息录入`; $('actual-level-id').value=data.actualLevelId || '';
+  const selected=Array.isArray(data.mechanism) ? data.mechanism : (data.mechanism ? [data.mechanism] : []);
+  $('mechanism-options').replaceChildren();
+  // Preserve previously entered mechanisms that are not in the current list.
+  [...mechanisms,...selected.filter(x=>!mechanisms.includes(x))].forEach(name=>{const label=document.createElement('label'), input=document.createElement('input'), span=document.createElement('span'); input.type='checkbox';input.value=name;input.checked=selected.includes(name);span.textContent=name;label.append(input,span);$('mechanism-options').append(label);});
+  for (const key of ['guide','picture']) { const value=data[key] === '是' || data[key] === '否' ? data[key] : ''; for(const input of document.querySelectorAll(`input[name="${key}"]`)) input.checked=input.value===value; }
+  $('guide-note').value=data.guideNote || ''; updateGuideNote();
+  $('details-dialog').showModal();
+}
+function updateGuideNote() { $('guide-note-wrap').hidden=document.querySelector('input[name=\"guide\"]:checked').value !== '是'; }
+document.querySelectorAll('input[name=\"guide\"]').forEach(input=>input.addEventListener('change',updateGuideNote));
+$('details-close').onclick=$('details-cancel').onclick=()=>$('details-dialog').close();
+$('details-form').onsubmit=async e=>{
+  e.preventDefault();
+  const actualId=$('actual-level-id').value.trim(); if(actualId && !/^\d+$/.test(actualId)){alert('实际关卡数字 ID 只能填写数字。');return;}
+  try {
+    const response=await fetch('/levels/api/levels',{cache:'no-store'}); if(!response.ok) throw Error(); const current=await response.json();
+    if(JSON.stringify(current[detailsId])!==JSON.stringify(detailsEntry)) {alert('该关卡已发生变化，请关闭窗口后重新打开。');return;}
+    const previous=typeof detailsEntry==='object' && detailsEntry ? detailsEntry : {};
+    current[detailsId]={...previous,path:pathOf(detailsEntry),actualLevelId:actualId,levelSkill:$('level-skill').value.trim(),competitorLevel:$('competitor-level').value.trim(),levelTag:$('level-tag').value,actualDifficulty:$('actual-difficulty').value,mechanism:[...$('mechanism-options').querySelectorAll('input:checked')].map(x=>x.value),guide:document.querySelector('input[name="guide"]:checked').value,picture:document.querySelector('input[name="picture"]:checked').value,guideNote:$('guide-note').value.trim()};
+    const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'edit-info','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;} if(!saved.ok) throw Error();
+    levels=current;updateOptions();render();$('details-dialog').close();$('toast').textContent='关卡信息已保存';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);
+  } catch {alert('保存失败，请确认本地服务仍在运行。');}
+};
+let feedbackId, feedbackEntry;
+function openFeedback(id,entry) {
+  feedbackId=id; feedbackEntry=entry; $('feedback-level').textContent=`第 ${id} 关`;
+  const list=typeof entry==='object' && Array.isArray(entry.feedback) ? entry.feedback : [];
+  updatePendingFeedback(); $('feedback-comment').value=''; updateFeedbackCount(); $('feedback-dialog').showModal();
+}
+function updatePendingFeedback() { const list=typeof feedbackEntry==='object' && Array.isArray(feedbackEntry.feedback) ? feedbackEntry.feedback : []; const count=list.filter(item=>!item.review || !['已修改','不修改'].includes(item.review.status)).length; $('feedback-pending').textContent=count; $('feedback-pending').hidden=count===0; $('feedback-history').setAttribute('aria-label',count ? `历史记录，${count} 条待策划确认` : '历史记录'); }
+function updateFeedbackCount() { $('feedback-count').textContent=`${Array.from($('feedback-comment').value).length} / 50 字`; }
+$('feedback-comment').oninput=updateFeedbackCount;
+$('feedback-close').onclick=$('feedback-cancel').onclick=()=>$('feedback-dialog').close();
+$('feedback-history').onclick=()=>{
+  const list=typeof feedbackEntry==='object' && Array.isArray(feedbackEntry.feedback) ? feedbackEntry.feedback : [];
+  $('feedback-dialog').close(); $('feedback-history-level').textContent=`第 ${feedbackId} 关`; $('feedback-history-list').replaceChildren();
+  if(!list.length) $('feedback-history-list').textContent='暂无反馈记录';
+  [...list].reverse().forEach((item,index)=>{const row=document.createElement('div'); row.className='feedback-history-item'; if (!item.review || !['已修改','不修改'].includes(item.review.status)) row.classList.add('feedback-unconfirmed'); else if(item.review.status === '已修改') row.classList.add('feedback-confirmed'); else row.classList.add('feedback-deferred'); const content=document.createElement('div');content.className='feedback-history-content';const head=document.createElement('strong');head.textContent=`第 ${list.length-index} 次反馈 · ${item.time || ''}`; const text=document.createElement('p');text.textContent=item.comment || '未填写评论';content.append(head,text);if(item.review){const review=document.createElement('p');review.className='review-result';review.textContent=`策划回复：${item.review.note || '无备注'}`;content.append(review);}const button=document.createElement('button');button.type='button';button.className='secondary planner-button';button.textContent=item.review?.status === '已修改' ? '已修改' : item.review?.status === '不修改' ? '暂不修改' : '策划确认'; if(item.review?.status === '已修改') button.classList.add('planner-done'); else if(item.review?.status === '不修改') button.classList.add('planner-not-done'); button.onclick=()=>openPlanner(list.length-1-index,item);row.append(content,button);$('feedback-history-list').append(row);});
+  $('feedback-history-count').textContent=`共 ${list.length} 条记录`; $('feedback-history-dialog').showModal();
+};
+$('feedback-history-close').onclick=()=>$('feedback-history-dialog').close();
+$('feedback-history-back').onclick=()=>{$('feedback-history-dialog').close();$('feedback-dialog').showModal();};
+let plannerIndex;
+function openPlanner(index,item) {
+  plannerIndex=index; $('planner-feedback').textContent=`第 ${feedbackId} 关 · 第 ${index+1} 次反馈：${item.comment || '未填写评论'}`;
+  $('planner-note').value=item.review?.note || '';
+  document.querySelectorAll('input[name="planner-status"]').forEach(input=>{input.checked=input.value===(item.review?.status || '');});
+  $('feedback-history-dialog').close(); $('planner-dialog').showModal();
+}
+function closePlanner() {$('planner-dialog').close();$('feedback-history').click();}
+$('planner-close').onclick=$('planner-cancel').onclick=closePlanner;
+$('planner-form').onsubmit=async e=>{
+  e.preventDefault(); const status=document.querySelector('input[name="planner-status"]:checked'); if(!status) return;
+  try {const response=await fetch('/levels/api/levels',{cache:'no-store'});if(!response.ok)throw Error();const current=await response.json();
+    if(JSON.stringify(current[feedbackId])!==JSON.stringify(feedbackEntry)){alert('该关卡已发生变化，请关闭后重新打开。');return;}
+    const entry={...current[feedbackId]}, history=[...entry.feedback]; history[plannerIndex]={...history[plannerIndex],review:{note:$('planner-note').value.trim(),status:status.value,time:new Date().toISOString()}};entry.feedback=history;current[feedbackId]=entry;
+    const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'planner-review','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;}if(!saved.ok)throw Error();
+    levels=current;feedbackEntry=entry;updatePendingFeedback();render();closePlanner();
+  }catch{alert('保存失败，请确认本地服务仍在运行。');}
+};
+$('feedback-form').onsubmit=async e=>{
+  e.preventDefault(); const comment=$('feedback-comment').value.trim(); if(Array.from(comment).length>50){alert('评论最多 50 字。');return;}
+  try {const response=await fetch('/levels/api/levels',{cache:'no-store'});if(!response.ok)throw Error();const current=await response.json();
+    if(JSON.stringify(current[feedbackId])!==JSON.stringify(feedbackEntry)){alert('该关卡已发生变化，请关闭后重新打开。');return;}
+    const previous=typeof feedbackEntry==='object' && feedbackEntry ? feedbackEntry : {};
+    const history=Array.isArray(previous.feedback) ? previous.feedback : [];
+    current[feedbackId]={...previous,path:pathOf(feedbackEntry),feedback:[...history,{comment,time:new Date().toISOString()}]};
+    const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'level-feedback','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;}if(!saved.ok)throw Error();
+    levels=current;updateOptions();render();$('feedback-dialog').close();$('toast').textContent='关卡反馈已提交';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);
+  }catch{alert('提交失败，请确认本地服务仍在运行。');}
+};
+let imageNoteId, imageNoteEntry;
+function openImageNote(id, entry) {
+  imageNoteId=id; imageNoteEntry=entry; $('image-note-title').textContent=`第 ${id} 关图片备注`; $('image-note-text').value=(entry && typeof entry==='object' ? entry.imageNote : '') || ''; $('image-note-dialog').showModal();
+}
+$('image-note-close').onclick=$('image-note-cancel').onclick=()=>$('image-note-dialog').close();
+$('image-note-form').onsubmit=async e=>{
+  e.preventDefault();
+  try {
+    const response=await fetch('/levels/api/levels',{cache:'no-store'}); if(!response.ok) throw Error(); const current=await response.json();
+    if(JSON.stringify(current[imageNoteId] || '')!==JSON.stringify(imageNoteEntry || '')) {alert('该关卡已发生变化，请刷新页面后重试。');return;}
+    const previous=current[imageNoteId] && typeof current[imageNoteId]==='object' ? current[imageNoteId] : {}; const note=$('image-note-text').value.trim();
+    if(note) current[imageNoteId]={...previous,path:'',imageNote:note}; else { const updated={...previous};delete updated.imageNote;if(Object.keys(updated).some(k=>k!=='path')) current[imageNoteId]=updated; else delete current[imageNoteId]; }
+    const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'image-note','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});
+    if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;} if(!saved.ok)throw Error();
+    levels=current;updateOptions();render();$('image-note-dialog').close();$('toast').textContent='图片备注已保存';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);
+  } catch {alert('保存失败，请确认本地服务仍在运行。');}
+};
+function firstFree() { for (let i=1; i<=1500; i++) if (!pathOf(levels[i])) return i; return ''; }
+function openEditor(id = null) { $('level-id').value = id === null ? firstFree() : id; $('image-path').value = ''; $('csv-file').value = ''; document.querySelector('.import-section').hidden = id !== null; $('editor').showModal(); }
+$('open').onclick = () => openEditor();
+$('close').onclick = $('cancel').onclick = () => $('editor').close();
+async function saveEntries(entries, allowOverwrite = false) {
+  try {
+    const read = await fetch('/levels/api/levels', {cache:'no-store'}); if (!read.ok) throw Error('读取失败');
+    const current = await read.json();
+    // Compare normalized absolute paths; do not treat replacing the same slot as a duplicate.
+    const normalizePath = path => { const parts=[]; for (const part of path.split('/')) { if (!part || part === '.') continue; if (part === '..') parts.pop(); else parts.push(part.normalize('NFC')); } return '/' + parts.join('/'); };
+    const known = new Map();
+    Object.entries(current).forEach(([id,entry])=>{const path=pathOf(entry);if(path){const key=normalizePath(path);if(!known.has(key))known.set(key,[]);known.get(key).push(id);}});
+    const incoming = new Map(), duplicates=[];
+    for (const [id,path] of entries) {
+      const key=normalizePath(path), existing=(known.get(key)||[]).filter(other=>String(other)!==String(id)), earlier=incoming.get(key);
+      if(existing.length || earlier !== undefined) duplicates.push({id,existing,earlier});
+      if(!incoming.has(key)) incoming.set(key,id);
+    }
+    if(duplicates.length) {
+      const messages=duplicates.map(d=>`第 ${d.id} 关的图片已用于 ${[...d.existing.map(x=>`第 ${x} 关`),...(d.earlier !== undefined ? [`本次导入的第 ${d.earlier} 关`] : [])].join('、')}`);
+      if(!allowOverwrite) { alert(`图片重复，整批无法导入：\n${messages.join('\n')}`); return false; }
+      if(!confirm(`${messages.join('\n')}。\n仍要继续录入吗？`)) return false;
+    }
+    const conflicts = entries.filter(([id]) => pathOf(current[id])).map(([id]) => id);
+    if (conflicts.length) { levels = current; updateOptions(); render(); if (!allowOverwrite) { alert(`关卡无法导入，因为 ID 冲突：${conflicts.join('、')}。请修改后重试。`); return false; } if (!confirm(`关卡 ID ${conflicts[0]} 已存在。确认覆盖原关卡吗？`)) return false; }
+    const next = {...current}; entries.forEach(([id,path]) => { const prior=current[id]; next[id] = prior && typeof prior==='object' && !pathOf(prior) ? {...prior,path} : path; });
+    const res = await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':allowOverwrite ? 'single-entry' : 'csv-import','If-Match':read.headers.get('ETag')},body:JSON.stringify(next)});
+    if (res.status===409) { alert('其他人刚刚修改了数据，请刷新页面后重试。'); return false; } if (!res.ok) throw Error('保存失败');
+    levels=next; updateOptions(); render(); $('editor').close(); $('toast').textContent=`已保存 ${entries.length} 个关卡`; $('toast').style.display='block'; setTimeout(()=>$('toast').style.display='none',2500); return true;
+  } catch { alert('保存失败，请确认本地服务仍在运行。'); return false; }
+}
+$('form').onsubmit = async e => {
+  e.preventDefault(); const id = Number($('level-id').value), path = $('image-path').value.trim();
+  if (!Number.isInteger(id) || id < 1 || id > 1500) { alert('关卡 ID 必须是 1～1500 的整数。'); return; }
+  if (!path.startsWith('/')) { alert('请填写以 / 开头的图片绝对路径。'); return; }
+  await saveEntries([[id,path]], true);
+};
+function parseCSV(text) {
+  text = text.replace(/^\uFEFF/, ''); const rows=[]; let row=[], cell='', quoted=false, afterQuote=false;
+  for (let i=0;i<text.length;i++) { const c=text[i];
+    if (quoted) { if(c==='"') { if(text[i+1]==='"') {cell+='"';i++;} else {quoted=false;afterQuote=true;} } else cell+=c; }
+    else if(c==='"') { if(cell || afterQuote) throw Error('引号格式不正确'); quoted=true; }
+    else if(c===',') {row.push(cell);cell='';afterQuote=false;}
+    else if(c==='\n' || c==='\r') {if(c==='\r' && text[i+1]==='\n') i++; row.push(cell); rows.push(row);row=[];cell='';afterQuote=false;}
+    else {if(afterQuote && !/\s/.test(c)) throw Error('引号格式不正确'); if(!afterQuote) cell+=c;}
+  }
+  if(quoted) throw Error('引号未闭合'); if(cell || row.length || afterQuote) {row.push(cell);rows.push(row);}
+  return rows.filter(r => r.some(v => v.trim() !== ''));
+}
+$('csv-file').onchange = async e => {
+  const file=e.target.files[0]; if(!file) return;
+  try {
+    const rows=parseCSV(await file.text()); if(!rows.length) throw Error('文件为空');
+    const headers=rows[0].map(v=>v.trim().toLowerCase()); const idCol=headers.indexOf('id'), pathCol=headers.indexOf('path');
+    if(idCol<0 || pathCol<0 || headers.length!==2 || idCol===pathCol) throw Error('表头必须为 id,path 两列');
+    const entries=[], seen=new Set();
+    rows.slice(1).forEach((row,index)=>{ const rowNum=index+2; if(row.length!==2) throw Error(`第 ${rowNum} 行必须有两列`); const raw=row[idCol].trim(), path=row[pathCol].trim(); const id=Number(raw); if(!/^\d+$/.test(raw)||!Number.isInteger(id)||id<1||id>1500) throw Error(`第 ${rowNum} 行 ID 必须是 1～1500 的整数`); if(seen.has(id)) throw Error(`文件中 ID ${id} 重复，关卡无法创建`); if(!path.startsWith('/')) throw Error(`第 ${rowNum} 行请填写以 / 开头的图片绝对路径`); seen.add(id); entries.push([id,path]); });
+    if(!entries.length) throw Error('没有可导入的关卡'); await saveEntries(entries);
+  } catch(err) { alert(`导入失败：${err.message}`); } finally {e.target.value='';}
+};
+function setEditing(value) {
+  editing=value; $('edit').hidden=true; $('edit-cancel').hidden=!value; $('edit-done').hidden=!value;
+  $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('reset').disabled=value; $('open').disabled=value;
+  if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; }
+  render();
+}
+$('edit').onclick = async () => {
+  try { const res=await fetch('/levels/api/levels',{cache:'no-store'}); if(!res.ok) throw Error(); levels=await res.json(); editSnapshot=JSON.stringify(levels); draft=Array.from({length:1500},(_,i)=>levels[i+1] || ''); setEditing(true); }
+  catch { alert('无法读取关卡，请确认本地服务仍在运行。'); }
+};
+$('edit-cancel').onclick = () => { if(confirm('放弃本次拖动和删除的修改吗？')) setEditing(false); };
+$('edit-done').onclick = async () => {
+  const next={}; draft.forEach((path,i)=>{if(path) next[i+1]=path;});
+  try { const check=await fetch('/levels/api/levels',{cache:'no-store'}); if(!check.ok) throw Error(); if(JSON.stringify(await check.json()) !== editSnapshot) { alert('关卡数据已在其他页面发生变化，请取消编辑并重新打开，以免覆盖其他修改。'); return; } const res=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'reorder-delete','If-Match':check.headers.get('ETag')},body:JSON.stringify(next)}); if(res.status===409){alert('其他人刚刚修改了数据，请取消编辑并重新打开。');return;} if(!res.ok) throw Error(); levels=next; updateOptions(); setEditing(false); $('toast').textContent='关卡顺序已保存'; $('toast').style.display='block'; setTimeout(()=>$('toast').style.display='none',2500); }
+  catch { alert('保存失败，请确认本地服务仍在运行后重试。'); }
+};
+$('colors').onchange = $('mode').onchange = $('planning').onchange = render;
+$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; render(); };
+fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render()}).catch(()=>{render(); alert('无法读取关卡数据，请刷新页面或重新登录。')});
+
+let historyRecords=[];
+const historyNames={'single-entry':'单条录入或覆盖','csv-import':'CSV 批量导入','edit-info':'修改关卡信息','level-feedback':'提交关卡反馈','compare-review':'1v1关卡确认','planner-review':'策划确认','image-note':'修改图片备注','reorder-delete':'排序或删除','save':'保存关卡'};
+$('history-open').onclick=async()=>{
+  $('history-list').textContent='正在加载…'; $('history-dialog').showModal();
+  try {const response=await fetch('/levels/api/history',{cache:'no-store'});if(!response.ok) throw Error();historyRecords=await response.json();$('history-count').textContent=`${historyRecords.length} 条记录`; $('history-list').replaceChildren();
+    if(!historyRecords.length){$('history-list').textContent='暂无记录';return;}
+    historyRecords.forEach(record=>{const item=document.createElement('details');item.className='history-item';const summary=document.createElement('summary');summary.textContent=`${record.time} · IP ${record.ip} · ${historyNames[record.action]||record.action} · ${record.changes.length} 个位置`;const pre=document.createElement('pre');pre.textContent=JSON.stringify(record,null,2);item.append(summary,pre);$('history-list').append(item);});
+  }catch{$('history-list').textContent='无法加载历史记录，请确认服务已更新并重新启动。';}
+};
+$('history-close').onclick=()=>$('history-dialog').close();
+$('history-copy').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(historyRecords,null,2));$('toast').textContent='历史记录已复制';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);}catch{alert('复制失败，请展开记录后手动复制。');}};
+
+async function checkNas() {
+  const warning=$('nas-warning');
+  try {
+    const response=await fetch('/levels/api/nas-status',{cache:'no-store'}); if(!response.ok) throw Error(); const status=await response.json();
+    if(!status.mounted){warning.textContent='NAS 未连接：请先连接 ArtPuzzle，关卡图片才能正常显示。';warning.hidden=false;}
+    else if(!status.directoryAvailable){warning.textContent=`NAS 已连接，但找不到素材目录 ${status.imageRoot}，请检查目录。`;warning.hidden=false;}
+    else {warning.hidden=true; warning.textContent='';}
+  } catch {warning.textContent='无法检查 NAS 状态，请确认关卡工具服务正在运行并已更新。';warning.hidden=false;}
+}
+checkNas(); setInterval(checkNas,30000);
+
+let unlockClicks=0, unlockTimer;
+$('gallery-unlock').onclick=()=>{
+  if(editing) return;
+  clearTimeout(unlockTimer); unlockClicks++;
+  if(unlockClicks>=6){$('edit').hidden=false;unlockClicks=0;}
+  else unlockTimer=setTimeout(()=>{unlockClicks=0;},3000);
+};
+
+$('clean-mode').onclick=()=>{const active=$('grid').classList.toggle('clean-view');$('clean-mode').setAttribute('aria-pressed',String(active));$('clean-mode').textContent=active?'退出纯净模式':'纯净模式';};
+
+$('export-levels').onclick=()=>{$('export-dialog').showModal();};
+$('export-close').onclick=$('export-cancel').onclick=()=>$('export-dialog').close();
+document.querySelectorAll('input[name="export-range"]').forEach(input=>input.addEventListener('change',()=>{$('export-range-fields').hidden=document.querySelector('input[name="export-range"]:checked').value!=='custom';}));
+$('export-form').onsubmit=async e=>{
+  e.preventDefault();const custom=document.querySelector('input[name="export-range"]:checked').value==='custom';const start=custom?Number($('export-start').value):1,end=custom?Number($('export-end').value):1500;
+  if(!Number.isInteger(start)||!Number.isInteger(end)||start<1||end>1500||start>end || (custom && (!$('export-start').value || !$('export-end').value))){alert('请输入 1～1500 的有效关卡区间，起始关不能大于截止关。');return;}
+  const button=$('export-form').querySelector('[type="submit"]');button.disabled=true;
+  try {
+    const response=await fetch('/levels/api/levels',{cache:'no-store'});
+    if(!response.ok || (response.headers.get('content-type')||'').indexOf('application/json')<0) throw Error('无法读取关卡数据，请确认服务正常并重新登录。');
+    const current=await response.json();
+    if(!current || typeof current!=='object' || Array.isArray(current)) throw Error('关卡数据格式异常，无法导出。');
+    const cell=value=>'"'+String(value??'').replace(/"/g,'""')+'"';
+    const rows=[['关卡序号','实际关卡数字ID','关卡地址']];
+    for(let id=start;id<=end;id++){const entry=current[id],path=pathOf(entry);const actual=entry && typeof entry==='object' ? (entry.actualLevelId??'') : '';rows.push([id,actual,path]);}
+    const csv='\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
+    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=custom?`关卡序列_${start}-${end}.csv`:'关卡序列_全部.csv';document.body.append(link);link.click();link.remove();$('export-dialog').close();setTimeout(()=>URL.revokeObjectURL(url),10000);
+  }catch(error){alert(error.message || '导出失败，请检查服务连接后重试。');}finally{button.disabled=false;}
+};
+
+let copyPathTimer;
+$('copy-info-path').onclick=async()=>{
+  const button=$('copy-info-path'),path=$('info-path').textContent;
+  if(!path)return;
+  try {
+    if(navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(path);
+    else {
+      const temp=document.createElement('textarea');temp.value=path;temp.style.position='fixed';temp.style.opacity='0';temp.setAttribute('readonly','');document.body.append(temp);temp.select();
+      let ok=false;try{ok=document.execCommand('copy');}finally{temp.remove();}if(!ok)throw Error('copy failed');
+    }
+    clearTimeout(copyPathTimer);button.textContent='已复制成功';copyPathTimer=setTimeout(()=>{button.textContent='复制路径';},2000);
+  }catch{alert('复制失败，请手动选择并复制图片路径。');}
+};

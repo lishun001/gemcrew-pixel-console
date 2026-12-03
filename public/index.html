@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#11141a">
   <title>GemCrew · 像素素材库</title>
+  <link rel="stylesheet" href="/console.css">
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" type="module"></script>
 </head>
@@ -28,25 +29,18 @@
     <symbol id="icon-warning" viewBox="0 0 24 24"><path d="M12 8v5m0 3h.01M10.3 4.8 3.1 17.4A1.7 1.7 0 0 0 4.6 20h14.8a1.7 1.7 0 0 0 1.5-2.6L13.7 4.8a2 2 0 0 0-3.4 0Z"/></symbol>
   </svg>
 
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand">
-        <div class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="M10 2h4v4h4v4h4v4h-4v4h-4v4h-4v-4H6v-4H2v-4h4V6h4z"/><path class="brand-spark" d="M10 6h4v4h-4zM6 10h4v4H6z"/></svg>
-        </div>
-        <div><div class="brand-name">GemCrew</div><div class="brand-subtitle">PIXEL CONSOLE</div></div>
-      </div>
-      <div class="topbar-actions">
-        <span class="connection" id="connection" data-state="loading"><span class="connection-dot"></span><span id="connection-label">正在读取</span></span>
-        <button class="button" type="button" id="connect-nas" hidden><svg aria-hidden="true"><use href="#icon-link"/></svg>连接 NAS</button>
-        <button class="button button-primary" type="button" id="choose-folder"><svg><use href="#icon-open"/></svg>切换目录</button>
-      </div>
-    </div>
-  </header>
+  <!-- console-nav -->
 
   <main class="main">
     <section class="heading">
-      <h1>像素素材库</h1>
+      <div class="heading-row">
+        <h1 class="page-title">像素素材库</h1>
+        <div class="source-actions">
+          <span class="connection" id="connection" data-state="loading"><span class="connection-dot"></span><span id="connection-label">正在读取</span></span>
+          <button class="button" type="button" id="connect-nas" hidden><svg aria-hidden="true"><use href="#icon-link"/></svg>连接 NAS</button>
+          <button class="button button-primary" type="button" id="choose-folder"><svg><use href="#icon-open"/></svg>切换目录</button>
+        </div>
+      </div>
       <div class="source">
         <div class="source-icon"><svg aria-hidden="true"><use href="#icon-folder"/></svg></div>
         <div class="source-text">

@@ -67,8 +67,18 @@ runuser -u "$app_user" -- "$node_bin" -e '
   if (!require("node:net").isIPv4(host) || host === "0.0.0.0") process.exitCode = 1;
 ' "$listen_host" || fail 'LAN_HOST 必须是服务器网卡的具体 IPv4 地址。'
 runuser -u "$app_user" -- test -w "$project_dir" || fail '应用用户需要写入项目目录，以保存 used-assets.json。'
-for file in server.mjs public/index.html public/app.js public/styles.css; do
+for file in server.mjs http.mjs site-auth.mjs levels.mjs public/index.html public/app.js public/styles.css public/console.css \
+  public/levels/{index.html,app.js,style.css,competitor.html,competitor.js,关卡导入模板.csv}; do
   runuser -u "$app_user" -- test -r "$project_dir/$file" || fail "应用用户无法读取 ${file}。"
+done
+level_data=$project_dir/level-data
+[[ -f "$level_data/password.sha256" ]] || fail '请先按 LINUX-NAS.md 配置网站访问密码。'
+command -v zip >/dev/null || fail '关卡备份需要 zip，请用系统的软件包管理器安装。'
+runuser -u "$app_user" -- test -w "$level_data" || fail '应用用户需要写入 level-data 目录。'
+for file in password.sha256 levels.json history.jsonl; do
+  if [[ -e "$level_data/$file" ]]; then
+    runuser -u "$app_user" -- test -r "$level_data/$file" || fail "应用用户无法读取 level-data/${file}。"
+  fi
 done
 if [[ -e "$project_dir/used-assets.json" ]]; then
   runuser -u "$app_user" -- test -r "$project_dir/used-assets.json" || fail '应用用户无法读取现有的 used-assets.json。'
@@ -218,27 +228,29 @@ systemctl enable "$app_unit"
 systemctl restart "$app_unit"
 
 if ! runuser -u "$app_user" -- "$node_bin" --input-type=module - "$listen_host" "$port" "$image_root" <<'JS'
+import { opendir } from 'node:fs/promises';
+
 const [host, port, root] = process.argv.slice(2);
 const base = 'http://' + host + ':' + port;
-const headers = { 'X-GemCrew-Console': '1' };
 try {
   for (let attempt = 0; ; attempt++) {
     try {
-      const response = await fetch(base + '/api/config', { headers, signal: AbortSignal.timeout(1500) });
-      if (!response.ok || (await response.json()).suggestedFolder !== root) {
-        throw new Error('服务端口或默认素材目录与部署配置不符。');
-      }
+      const response = await fetch(base + '/', { redirect: 'manual', signal: AbortSignal.timeout(1500) });
+      if (response.status !== 303 || response.headers.get('Location') !== '/login') throw new Error('首页登录入口不可用。');
       break;
     } catch (error) {
       if (attempt === 14) throw error;
       await new Promise(resolve => setTimeout(resolve, 500));
     }
   }
-  const url = new URL('/api/folders', base);
-  url.searchParams.set('path', root);
-  const response = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error);
+  const login = await fetch(base + '/login', { signal: AbortSignal.timeout(5000) });
+  if (!login.ok) throw new Error('登录页面无法打开，请核对网站密码配置。');
+  const config = await fetch(base + '/api/config', {
+    headers: { 'X-GemCrew-Console': '1' }, signal: AbortSignal.timeout(5000),
+  });
+  if (config.status !== 401) throw new Error('素材接口未启用网站登录校验。');
+  const directory = await opendir(root);
+  await directory.close();
 } catch (error) {
   process.stderr.write('部署验证失败：' + error.message + '\n');
   process.exitCode = 1;

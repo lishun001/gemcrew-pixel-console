@@ -2,6 +2,14 @@
 
 以下步骤适用于使用 systemd 的 Linux 主机。示例把 ArtPuzzle 共享只读挂载到 `/Volumes/ArtPuzzle`。
 
+## 控制台入口与访问密码
+
+打开控制台地址后，先输入团队访问密码。登录后顶部功能栏可切换「像素素材库」「关卡管理」「竞品关卡」，1v1 对比在竞品关卡中开启。一次登录可访问全部功能，服务重启后需重新登录。
+
+把原 `server.py` 中 `PASSWORD_HASH` 引号内的 64 位 SHA-256 摘要单独写入 `level-data/password.sha256`，原关卡工具的密码即可用于登录整个网站。迁移已有数据时，在原工具停止编辑后复制 `levels.json` 和 `history.jsonl` 到同一目录。这些文件由运行账号持有，目录权限建议设为 `0700`，文件权限建议设为 `0600`。安装系统的 `zip` 命令后启动服务。
+
+关卡图片通过服务读取 NAS 的 `GemCrew/pixel/`，竞品数据读取同一共享下的 `GemCrew/foodhunt/competitor-data.json`。现有记录里的 `/Volumes/ArtPuzzle/GemCrew/pixel/` 路径可以直接读取。关卡数据写入本地 `level-data/`，既有数据在启动时、有变更的保存前备份为 `level-data/数据备份/` 中的 ZIP。恢复时先停止服务，再从同一备份恢复关卡文件及历史记录。配置了 `LEVEL_DATA_DIR` 的手动启动使用该目录保存相同文件。请让一个服务实例负责同一份可编辑数据。
+
 ## 用脚本部署
 
 在已安装 Node.js 的 Linux 服务器上进入项目目录，运行以下命令。
