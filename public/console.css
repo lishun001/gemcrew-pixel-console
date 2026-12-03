@@ -142,6 +142,43 @@ dialog::backdrop { background: #080a10bb; }
 .console-nav a[aria-current="page"] { border-color: var(--accent); color: var(--accent); }
 .console-nav a:focus-visible { outline-offset: -3px; }
 
+.storage-usage {
+  position: relative;
+  flex: none;
+  margin-inline-start: auto;
+}
+.storage-usage summary {
+  min-height: 32px;
+  color: var(--secondary);
+  list-style: none;
+  cursor: pointer;
+}
+.storage-usage summary::-webkit-details-marker { display: none; }
+.storage-usage[open] summary { border-color: var(--border-hover); }
+.storage-usage-size { color: var(--text); font: 12px var(--mono); white-space: nowrap; }
+.storage-usage-panel {
+  position: absolute;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-end: 0;
+  z-index: 5;
+  width: min(260px, calc(100vw - 2 * var(--page-gutter)));
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--panel-radius);
+  box-shadow: 0 12px 30px #0005;
+}
+.storage-usage-status { margin: 0; color: var(--secondary); font-size: 13px; }
+.storage-usage-records {
+  display: grid;
+  grid-template-columns: 1fr max-content;
+  align-items: baseline;
+  gap: 8px 12px;
+  margin: 0;
+}
+.storage-usage-records dt { color: var(--secondary); font-size: 13px; }
+.storage-usage-records dd { margin: 0; text-align: end; }
+
 .login-body {
   display: grid;
   place-items: center;
@@ -175,8 +212,8 @@ dialog::backdrop { background: #080a10bb; }
   :root { --page-gutter: 14px; }
   .main { padding-top: 23px; }
 }
-@media (max-width: 540px) {
+@media (max-width: 640px) {
   .console-bar-inner { flex-wrap: wrap; gap: 4px; padding-block: 12px 0; }
-  .console-nav { flex: 1 0 100%; }
+  .console-nav { order: 1; flex: 1 0 100%; }
   .console-nav a { flex: 1; padding-inline: 6px; }
 }

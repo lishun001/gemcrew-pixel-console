@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "check": "node --check server.mjs && node --check http.mjs && node --check site-auth.mjs && node --check levels.mjs && node --check public/app.js && node --check public/levels/app.js && node --check public/levels/competitor.js"
+    "check": "node --check server.mjs && node --check http.mjs && node --check site-auth.mjs && node --check levels.mjs && node --check public/app.js && node --check public/storage-usage.js && node --check public/levels/app.js && node --check public/levels/competitor.js"
   },
   "engines": {
     "node": ">=20"

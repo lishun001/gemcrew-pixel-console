@@ -49,13 +49,19 @@ async function streamFile(response, filename, contentType) {
   }
 }
 
+export function levelRecordPaths(dataDirectory) {
+  return {
+    levelsFile: path.join(dataDirectory, 'levels.json'),
+    historyFile: path.join(dataDirectory, 'history.jsonl'),
+    backupDirectory: path.join(dataDirectory, '数据备份'),
+  };
+}
+
 export function createLevelConsole({
   dataDirectory, nasMountPoint, nasIsMounted, isWithin, sendJson,
 }) {
-  const levelsFile = path.join(dataDirectory, 'levels.json');
-  const historyFile = path.join(dataDirectory, 'history.jsonl');
+  const { levelsFile, historyFile, backupDirectory } = levelRecordPaths(dataDirectory);
   const pendingFile = path.join(dataDirectory, 'pending-save.json');
-  const backupDirectory = path.join(dataDirectory, '数据备份');
   const imageRoot = path.join(nasMountPoint, 'GemCrew', 'pixel');
   const catalogPath = path.join('GemCrew', 'foodhunt', 'competitor-data.json');
   let dataQueue = Promise.resolve();

@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pipeline } from 'node:stream/promises';
 import { redirect } from './http.mjs';
-import { createLevelConsole } from './levels.mjs';
+import { createLevelConsole, levelRecordPaths } from './levels.mjs';
 import { createSiteAuth } from './site-auth.mjs';
 
 const port = Number(process.env.PORT ?? 4173);
@@ -63,6 +63,7 @@ const consoleTabs = new Map([
 const publicFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/console.css', ['console.css', 'text/css; charset=utf-8']],
+  ['/storage-usage.js', ['storage-usage.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
   ['/levels/', ['levels/index.html', 'text/html; charset=utf-8']],
@@ -75,11 +76,47 @@ const publicFiles = new Map([
 
 const levelDataDirectory = process.env.LEVEL_DATA_DIR ?
   path.resolve(process.env.LEVEL_DATA_DIR) : fileURLToPath(new URL('./level-data/', import.meta.url));
+const { levelsFile, historyFile, backupDirectory } = levelRecordPaths(levelDataDirectory);
+const recordFiles = new Map([
+  ['素材使用标记', usageFile],
+  ['素材反馈', feedbackFile],
+  ['关卡配置', levelsFile],
+  ['关卡操作历史', historyFile],
+]);
 const siteAuth = createSiteAuth(path.join(levelDataDirectory, 'password.sha256'), consoleTabs);
 
 function sendJson(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
+}
+
+async function recordFileBytes(filename) {
+  try {
+    const info = await lstat(filename);
+    return info.isFile() ? info.size : 0;
+  } catch (error) {
+    if (error.code === 'ENOENT') return 0;
+    throw error;
+  }
+}
+
+async function readStorageUsage() {
+  const backups = await readdir(backupDirectory, { withFileTypes: true }).catch(error => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  let backupBytes = 0;
+  for (const entry of backups) {
+    if (entry.isFile() && entry.name.endsWith('.zip')) {
+      backupBytes += await recordFileBytes(path.join(backupDirectory, entry.name));
+    }
+  }
+  const records = await Promise.all([...recordFiles].map(async ([label, filename]) => ({
+    label,
+    bytes: await recordFileBytes(filename),
+  })));
+  records.push({ label: '关卡备份', bytes: backupBytes });
+  return { totalBytes: records.reduce((total, record) => total + record.bytes, 0), records };
 }
 
 const levelMountPoint = linuxNasMountPoint || '/Volumes/ArtPuzzle';
@@ -110,8 +147,19 @@ function consoleNavigation(current) {
       <nav class="console-nav" aria-label="控制台功能">
         ${links}
       </nav>
+      <details class="storage-usage" id="storage-usage">
+        <summary class="button">
+          <span>记录空间</span>
+          <span class="storage-usage-size" id="storage-usage-total">—</span>
+        </summary>
+        <div class="storage-usage-panel">
+          <p id="storage-usage-status" class="storage-usage-status" role="status">正在读取记录文件大小…</p>
+          <dl id="storage-usage-records" class="storage-usage-records" hidden></dl>
+        </div>
+      </details>
     </div>
-  </header>`;
+  </header>
+  <script type="module" src="/storage-usage.js"></script>`;
 }
 
 function isWithin(root, item) {
@@ -677,6 +725,9 @@ const server = createServer(async (request, response) => {
     }
     if (request.method !== 'GET') return sendJson(response, 405, { error: '请求方式无效。' });
 
+    if (route === '/api/storage-usage') {
+      return sendJson(response, 200, await readStorageUsage());
+    }
     if (url.pathname === '/api/config') {
       return sendJson(response, 200, {
         suggestedFolder, volumesFolder, canConnectNas, linuxNasMountPoint,
