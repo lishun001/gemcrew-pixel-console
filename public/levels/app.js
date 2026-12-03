@@ -54,6 +54,7 @@ function openInfo(id, entry) {
   infoId=id; infoEntry=entry; const path=pathOf(entry), m=meta(path), data=typeof entry==='object' && entry ? entry : {};
   $('info-image-note-wrap').hidden=!data.imageNote; $('info-image-note').textContent=data.imageNote || ''; $('info-level-tag').replaceChildren(); if(data.levelTag){const badge=document.createElement('span');badge.className='level-tag level-tag-'+data.levelTag.replace(/ /g,'-');badge.textContent=data.levelTag;$('info-level-tag').append(badge);} else $('info-level-tag').textContent='未填写'; $('info-actual-difficulty').textContent=data.actualDifficulty || '未填写';
   $('info-level-skill').textContent=data.levelSkill || '未填写'; $('info-competitor-level').textContent=data.competitorLevel || '未填写';
+  $('info-level-note').textContent=data.levelNote || '未填写';
   $('info-title').textContent=`第 ${id} 关信息`; $('info-actual-level-id').textContent=data.actualLevelId || '未填写'; $('info-path').textContent=path;
   $('info-cells').textContent=m.cells || '无法识别'; $('info-size').textContent=m.width && m.height ? `${m.width} × ${m.height}` : '无法识别'; $('info-color').textContent=m.color ? `${m.color} 色` : '无法识别';
   const selectedMechanisms=Array.isArray(data.mechanism) ? data.mechanism.filter(Boolean) : (data.mechanism ? [data.mechanism] : []);
@@ -75,6 +76,7 @@ function openDetails(id, entry) {
   [...mechanisms,...selected.filter(x=>!mechanisms.includes(x))].forEach(name=>{const label=document.createElement('label'), input=document.createElement('input'), span=document.createElement('span'); input.type='checkbox';input.value=name;input.checked=selected.includes(name);span.textContent=name;label.append(input,span);$('mechanism-options').append(label);});
   for (const key of ['guide','picture']) { const value=data[key] === '是' || data[key] === '否' ? data[key] : ''; for(const input of document.querySelectorAll(`input[name="${key}"]`)) input.checked=input.value===value; }
   $('guide-note').value=data.guideNote || ''; updateGuideNote();
+  $('level-note').value=data.levelNote || '';
   $('details-dialog').showModal();
 }
 function updateGuideNote() { $('guide-note-wrap').hidden=document.querySelector('input[name=\"guide\"]:checked').value !== '是'; }
@@ -88,6 +90,7 @@ $('details-form').onsubmit=async e=>{
     if(JSON.stringify(current[detailsId])!==JSON.stringify(detailsEntry)) {alert('该关卡已发生变化，请关闭窗口后重新打开。');return;}
     const previous=typeof detailsEntry==='object' && detailsEntry ? detailsEntry : {};
     current[detailsId]={...previous,path:pathOf(detailsEntry),actualLevelId:actualId,levelSkill:$('level-skill').value.trim(),competitorLevel:$('competitor-level').value.trim(),levelTag:$('level-tag').value,actualDifficulty:$('actual-difficulty').value,mechanism:[...$('mechanism-options').querySelectorAll('input:checked')].map(x=>x.value),guide:document.querySelector('input[name="guide"]:checked').value,picture:document.querySelector('input[name="picture"]:checked').value,guideNote:$('guide-note').value.trim()};
+    current[detailsId].levelNote=$('level-note').value.trim();
     const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'edit-info','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;} if(!saved.ok) throw Error();
     levels=current;updateOptions();render();$('details-dialog').close();$('toast').textContent='关卡信息已保存';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);
   } catch {alert('保存失败，请确认本地服务仍在运行。');}
