@@ -300,8 +300,22 @@ $('copy-info-path').onclick=async()=>{
   try {
     if(navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(path);
     else {
-      const temp=document.createElement('textarea');temp.value=path;temp.style.position='fixed';temp.style.opacity='0';temp.setAttribute('readonly','');document.body.append(temp);temp.select();
-      let ok=false;try{ok=document.execCommand('copy');}finally{temp.remove();}if(!ok)throw Error('copy failed');
+      const temp=document.createElement('textarea');
+      temp.value=path;
+      temp.style.position='fixed';
+      temp.style.opacity='0';
+      temp.setAttribute('readonly','');
+      // Keep the selection inside the modal, where the browser allows focus.
+      $('info-dialog').append(temp);
+      try {
+        temp.focus({preventScroll:true});
+        temp.select();
+        temp.setSelectionRange(0,path.length);
+        if(document.activeElement!==temp || !document.execCommand('copy')) throw Error('copy failed');
+      } finally {
+        temp.remove();
+        button.focus({preventScroll:true});
+      }
     }
     clearTimeout(copyPathTimer);button.textContent='已复制成功';copyPathTimer=setTimeout(()=>{button.textContent='复制路径';},2000);
   }catch{alert('复制失败，请手动选择并复制图片路径。');}
