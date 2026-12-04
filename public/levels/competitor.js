@@ -78,7 +78,7 @@ function render({ progressive = false } = {}) {
     }
   });
   renderCards($('competitor-grid'), rows, ({ level, index }) => {
-    let card=document.createElement('article');card.className='card';let wrap=document.createElement('div');wrap.className='image-wrap';let canvas=document.createElement('canvas');canvas.dataset.index=index;canvas.setAttribute('aria-label',`第 ${level.id} 关图片`);canvas.className='competitor-canvas';wrap.append(canvas);let body=document.createElement('div');body.className='card-body';let title=document.createElement('div');title.className='card-title';let name=document.createElement('div');name.textContent=`第 ${level.id} 关`;let info=document.createElement('button');info.className='info-button';info.textContent='ⓘ';info.setAttribute('aria-label',`查看第 ${level.id} 关信息`);info.onclick=()=>{$('competitor-title').textContent=`第 ${level.id} 关信息`;$('competitor-cells').textContent=level.active;$('competitor-size').textContent=`${level.width} × ${level.height}`;$('competitor-color').textContent=`${level.colors} 色`;$('competitor-info').showModal();};name.append(info);title.append(name);let details=document.createElement('div');details.className='card-details';details.textContent=`${level.active} 格　${level.colors} 色`;body.append(title,details);card.append(wrap,body);if(comparison){const pair=document.createElement('section');pair.className='compare-pair';const heading=document.createElement('div');heading.className='compare-heading';const headingText=document.createElement('span');headingText.textContent=`第 ${level.id} 关`;const displayed=editing ? editDraft[level.id-1] : ownLevels[level.id];const review=displayed?.compareReview;const reviewButton=document.createElement('button');reviewButton.type='button';reviewButton.className='compare-review-button '+(review?.status||'unselected');reviewButton.textContent=review?.status==='confirmed'?'✓':review?.status==='revision'?'✎':review?.status==='modified'?'改':'?';reviewButton.setAttribute('aria-label',`第 ${level.id} 关确认状态：${review?.status==='confirmed'?'已确认':review?.status==='revision'?'待修改':review?.status==='modified'?'已修改':'待定'}`);reviewButton.title=reviewButton.getAttribute('aria-label');reviewButton.disabled=editing;reviewButton.onclick=()=>openCompareReview(level.id);const reviewGroup=document.createElement('div');reviewGroup.className='compare-review-group';if(review?.status==='revision' && review.note){const note=document.createElement('span');note.className='compare-review-note';note.textContent=review.note;note.title=review.note;reviewGroup.append(note);}reviewGroup.append(reviewButton);heading.append(headingText,reviewGroup);pair.append(heading);const columns=document.createElement('div');columns.className='compare-columns';const own=document.createElement('div');own.className='compare-side';const ownLabel=document.createElement('div');ownLabel.className='compare-label';ownLabel.textContent='GEMCREW';const ownWrap=document.createElement('div');ownWrap.className='image-wrap';const entry=displayed,path=typeof entry==='string'?entry:entry?.path;if(path){const img=document.createElement('img');img.loading='lazy';img.alt=`GemCrew 第 ${level.id} 关`;img.src='/levels/api/image?path='+encodeURIComponent(path);img.onerror=()=>{img.remove();const msg=document.createElement('span');msg.className='placeholder';msg.textContent='图片无法读取';ownWrap.append(msg);};ownWrap.append(img);}else{const msg=document.createElement('span');msg.className='placeholder';msg.textContent='暂未配置图片';ownWrap.append(msg);}if(editing && level.id<=1500){ownWrap.classList.add('compare-edit-target');ownWrap.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='move';};ownWrap.ondrop=e=>{e.preventDefault();if(dragIndex===null||dragIndex===level.id-1)return;const moved=editDraft.splice(dragIndex,1)[0];editDraft.splice(level.id-1,0,moved);dragIndex=null;const y=window.scrollY;render();window.scrollTo(0,y);};if(path){ownWrap.draggable=true;ownWrap.ondragstart=e=>{dragIndex=level.id-1;e.dataTransfer.setData('text/plain',String(dragIndex));e.dataTransfer.effectAllowed='move';};ownWrap.ondragend=()=>{dragIndex=null;};}else{ownWrap.setAttribute('role','button');ownWrap.tabIndex=0;ownWrap.setAttribute('aria-label',`添加第 ${level.id} 关图片`);ownWrap.onclick=()=>openCompareAdd(level.id);ownWrap.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCompareAdd(level.id);}};}}own.append(ownLabel,ownWrap);let note=null;if(entry && typeof entry==='object' && entry.imageNote){note=document.createElement('div');note.className='compare-image-note';const label=document.createElement('strong');label.textContent='图片备注';const content=document.createElement('div');content.textContent=entry.imageNote;note.append(label,content);}const parts=(path||'').split('/').pop().replace(/\.[^.]+$/,'').split('_');const valid=parts[0]==='pattern' && /^\d+$/.test(parts[2]||'') && /^\d+$/.test(parts[3]||'') && /^\d+$/.test(parts[4]||'') && /^\d+$/.test(parts[5]||'');own.append(compareDetails(valid?parts[2]:path?'无法识别':'未配置',valid?`${parts[3]} × ${parts[4]}`:path?'无法识别':'未配置',valid?`${parts[5]} 色`:path?'无法识别':'未配置'));if(note)own.append(note);const competitor=document.createElement('div');competitor.className='compare-side';const compLabel=document.createElement('div');compLabel.className='compare-label';compLabel.textContent='竞品';competitor.append(compLabel,wrap);competitor.append(compareDetails(level.active,`${level.width} × ${level.height}`,`${level.colors} 色`));columns.append(own,competitor);pair.append(columns);currentObserver.observe(canvas);
+    let card=document.createElement('article');card.className='card';let wrap=document.createElement('div');wrap.className='image-wrap';let canvas=document.createElement('canvas');canvas.dataset.index=index;canvas.setAttribute('aria-label',`第 ${level.id} 关图片`);canvas.className='competitor-canvas';wrap.append(canvas);let body=document.createElement('div');body.className='card-body';let title=document.createElement('div');title.className='card-title';let name=document.createElement('div');name.textContent=`第 ${level.id} 关`;let info=document.createElement('button');info.className='info-button';info.textContent='ⓘ';info.setAttribute('aria-label',`查看第 ${level.id} 关信息`);info.onclick=()=>{$('competitor-title').textContent=`第 ${level.id} 关信息`;$('competitor-cells').textContent=level.active;$('competitor-size').textContent=`${level.width} × ${level.height}`;$('competitor-color').textContent=`${level.colors} 色`;$('competitor-info').showModal();};name.append(info);title.append(name);let details=document.createElement('div');details.className='card-details';details.textContent=`${level.active} 格　${level.colors} 色`;body.append(title,details);card.append(wrap,body);if(comparison){const pair=document.createElement('section');pair.className='compare-pair';const heading=document.createElement('div');heading.className='compare-heading';const headingText=document.createElement('span');headingText.textContent=`第 ${level.id} 关`;const displayed=editing ? editDraft[level.id-1] : ownLevels[level.id];const review=displayed?.compareReview;const reviewButton=document.createElement('button');reviewButton.type='button';reviewButton.className='compare-review-button '+(review?.status||'unselected');reviewButton.textContent=review?.status==='confirmed'?'✓':review?.status==='revision'?'✎':review?.status==='modified'?'改':'?';reviewButton.setAttribute('aria-label',`第 ${level.id} 关确认状态：${review?.status==='confirmed'?'已确认':review?.status==='revision'?'待修改':review?.status==='modified'?'已修改':'待定'}`);reviewButton.title=reviewButton.getAttribute('aria-label');reviewButton.disabled=editing;reviewButton.onclick=()=>openCompareReview(level.id);const reviewGroup=document.createElement('div');reviewGroup.className='compare-review-group';if(review?.status==='revision' && review.note){const note=document.createElement('span');note.className='compare-review-note';note.textContent=review.note;note.title=review.note;reviewGroup.append(note);}reviewGroup.append(reviewButton);heading.append(headingText,reviewGroup);pair.append(heading);const columns=document.createElement('div');columns.className='compare-columns';const own=document.createElement('div');own.className='compare-side';const ownLabel=document.createElement('div');ownLabel.className='compare-label';ownLabel.textContent='GEMCREW';const ownWrap=document.createElement('div');ownWrap.className='image-wrap';const entry=displayed,path=typeof entry==='string'?entry:entry?.path;if(path){const img=document.createElement('img');img.loading='lazy';img.alt=`GemCrew 第 ${level.id} 关`;img.src='/levels/api/image?path='+encodeURIComponent(path);img.onerror=()=>{img.remove();const msg=document.createElement('span');msg.className='placeholder';msg.textContent='图片无法读取';ownWrap.append(msg);};ownWrap.append(img);}else{const msg=document.createElement('span');msg.className='placeholder';msg.textContent='暂未配置图片';ownWrap.append(msg);}if(editing && level.id<=1500){ownWrap.classList.add('compare-edit-target');ownWrap.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='move';};ownWrap.ondrop=e=>{e.preventDefault();if(dragIndex===null||dragIndex===level.id-1)return;const moved=editDraft.splice(dragIndex,1)[0];editDraft.splice(level.id-1,0,moved);dragIndex=null;const y=window.scrollY;render();window.scrollTo(0,y);};if(path){ownWrap.draggable=true;ownWrap.ondragstart=e=>{dragIndex=level.id-1;e.dataTransfer.setData('text/plain',String(dragIndex));e.dataTransfer.effectAllowed='move';};ownWrap.ondragend=()=>{dragIndex=null;};}}if(!path && level.id>=1 && level.id<=1500){ownWrap.classList.add('empty-entry');ownWrap.setAttribute('role','button');ownWrap.tabIndex=0;ownWrap.setAttribute('aria-label',`添加第 ${level.id} 关图片`);ownWrap.onclick=()=>openCompareAdd(level.id);ownWrap.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCompareAdd(level.id);}};}own.append(ownLabel,ownWrap);let note=null;if(entry && typeof entry==='object' && entry.imageNote){note=document.createElement('div');note.className='compare-image-note';const label=document.createElement('strong');label.textContent='图片备注';const content=document.createElement('div');content.textContent=entry.imageNote;note.append(label,content);}const parts=(path||'').split('/').pop().replace(/\.[^.]+$/,'').split('_');const valid=parts[0]==='pattern' && /^\d+$/.test(parts[2]||'') && /^\d+$/.test(parts[3]||'') && /^\d+$/.test(parts[4]||'') && /^\d+$/.test(parts[5]||'');own.append(compareDetails(valid?parts[2]:path?'无法识别':'未配置',valid?`${parts[3]} × ${parts[4]}`:path?'无法识别':'未配置',valid?`${parts[5]} 色`:path?'无法识别':'未配置'));if(note)own.append(note);const competitor=document.createElement('div');competitor.className='compare-side';const compLabel=document.createElement('div');compLabel.className='compare-label';compLabel.textContent='竞品';competitor.append(compLabel,wrap);competitor.append(compareDetails(level.active,`${level.width} × ${level.height}`,`${level.colors} 色`));columns.append(own,competitor);pair.append(columns);currentObserver.observe(canvas);
     return pair;
   }
     currentObserver.observe(canvas);
@@ -110,6 +110,77 @@ $('competitor-unlock').onclick=unlockEdit;$('competitor-unlock').onkeydown=e=>{i
 $('competitor-edit').onclick=async()=>{try{const response=await fetch('/levels/api/levels',{cache:'no-store'});if(!response.ok)throw Error();ownLevels=await response.json();editRevision=response.headers.get('ETag');if(!editRevision)throw Error();editDraft=Array.from({length:1500},(_,i)=>ownLevels[i+1]??null);if(!comparison){comparison=true;$('compare-info-controls').hidden=false;$('competitor-grid').classList.add('compare-grid');$('competitor-grid').classList.toggle('compare-show-details',showDetails);$('compare-mode').setAttribute('aria-pressed','true');$('compare-mode').textContent='退出 1v1 对比';}setCompareEditing(true);}catch{alert('无法读取当前关卡，请检查服务连接或重新登录。');}};
 $('competitor-cancel').onclick=()=>{if(confirm('放弃本次添加和拖动的修改吗？')){editDraft=[];setCompareEditing(false);}};
 $('competitor-save').onclick=async()=>{const next={...ownLevels};for(let i=1;i<=1500;i++){if(editDraft[i-1])next[i]=editDraft[i-1];else delete next[i];}try{const response=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','If-Match':editRevision,'X-Level-Action':'reorder-delete'},body:JSON.stringify(next)});if(response.status===409){alert('其他人已修改关卡。请取消编辑、重新进入后再试，以免覆盖他人的内容。');return;}if(!response.ok)throw Error();ownLevels=next;editDraft=[];setCompareEditing(false);alert('关卡调整已保存。');}catch{alert('保存失败，请检查服务连接后重试；当前草稿仍保留。');}};
-function openCompareAdd(id){addId=id;$('compare-add-title').textContent=`添加第 ${id} 关图片`;$('compare-add-path').value='';$('compare-add-dialog').showModal();}
+let addSnapshot;
+function openCompareAdd(id) {
+  addId=id;
+  addSnapshot=JSON.stringify(ownLevels[id] ?? null);
+  $('compare-add-title').textContent=`添加第 ${id} 关图片`;
+  $('compare-add-path').value='';
+  $('compare-add-submit').textContent=editing ? '添加到草稿' : '保存图片';
+  $('compare-add-dialog').showModal();
+}
 $('compare-add-close').onclick=$('compare-add-cancel').onclick=()=>$('compare-add-dialog').close();
-$('compare-add-form').onsubmit=e=>{e.preventDefault();const path=$('compare-add-path').value.trim();if(!path.startsWith('/Volumes/ArtPuzzle/GemCrew/pixel/')){alert('请填写 /Volumes/ArtPuzzle/GemCrew/pixel/ 下的图片绝对路径。');return;}const key=p=>p.normalize('NFC').split('/').reduce((a,x)=>{if(x==='..')a.pop();else if(x&&x!=='.')a.push(x);return a;},[]).join('/');const duplicates=editDraft.flatMap((entry,i)=>{const existing=typeof entry==='string'?entry:entry?.path;return existing&&key(existing)===key(path)?[i+1]:[];});if(duplicates.length&&!confirm(`该图片已用于第 ${duplicates.join('、')} 关，仍要添加吗？`))return;const previous=editDraft[addId-1];editDraft[addId-1]=previous&&typeof previous==='object'?{...previous,path}:path;$('compare-add-dialog').close();const y=window.scrollY;render();window.scrollTo(0,y);};
+$('compare-add-dialog').oncancel=event=>{
+  if($('compare-add-submit').disabled)event.preventDefault();
+};
+$('compare-add-form').onsubmit=async e=>{
+  e.preventDefault();
+  const path=$('compare-add-path').value.trim();
+  if(!path.startsWith('/Volumes/ArtPuzzle/GemCrew/pixel/')){
+    alert('请填写 /Volumes/ArtPuzzle/GemCrew/pixel/ 下的图片绝对路径。');
+    return;
+  }
+  const button=$('compare-add-submit');
+  if(button.disabled)return;
+  button.disabled=true;
+  $('compare-add-close').disabled=$('compare-add-cancel').disabled=true;
+  try {
+    let current, revision;
+    if(!editing){
+      const response=await fetch('/levels/api/levels',{cache:'no-store'});
+      if(!response.ok)throw Error();
+      current=await response.json();
+      revision=response.headers.get('ETag');
+      if(!revision)throw Error();
+      if(JSON.stringify(current[addId] ?? null)!==addSnapshot){
+        alert('该关卡已被修改，请关闭弹窗，退出对比模式后重新进入，再确认图片。');
+        return;
+      }
+    }
+    const key=p=>p.normalize('NFC').split('/').reduce((a,x)=>{
+      if(x==='..')a.pop();else if(x&&x!=='.')a.push(x);return a;
+    },[]).join('/');
+    const entries=editing ? editDraft.map((entry,i)=>[i+1,entry]) : Object.entries(current);
+    const duplicates=entries.flatMap(([id,entry])=>{
+      const existing=typeof entry==='string'?entry:entry?.path;
+      return existing&&key(existing)===key(path)?[id]:[];
+    });
+    if(duplicates.length&&!confirm(`该图片已用于第 ${duplicates.join('、')} 关，仍要添加吗？`))return;
+    const previous=editing ? editDraft[addId-1] : current[addId];
+    const entry=previous&&typeof previous==='object'?{...previous,path}:path;
+    if(editing)editDraft[addId-1]=entry;
+    else {
+      current[addId]=entry;
+      const saved=await fetch('/levels/api/levels',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','If-Match':revision,'X-Level-Action':'single-entry'},
+        body:JSON.stringify(current),
+      });
+      if(saved.status===409){
+        alert('其他人刚刚修改了数据，请刷新页面后重新确认并保存。');
+        return;
+      }
+      if(!saved.ok)throw Error();
+      ownLevels=current;
+    }
+    $('compare-add-dialog').close();
+    const y=window.scrollY;
+    render();
+    window.scrollTo(0,y);
+  } catch {
+    alert('保存失败，请检查服务连接后重试；图片地址仍保留在弹窗中。');
+  } finally {
+    button.disabled=false;
+    $('compare-add-close').disabled=$('compare-add-cancel').disabled=false;
+  }
+};
