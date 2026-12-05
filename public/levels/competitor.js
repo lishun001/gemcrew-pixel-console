@@ -79,9 +79,15 @@ function render({ progressive = false } = {}) {
   observer = currentObserver;
   const colors = $('competitor-colors').value;
   const mode = $('competitor-mode').value;
+  const status = comparison ? $('compare-status').value : '';
+  $('compare-status-filter').hidden = !comparison;
   const rows = [];
   catalog.forEach((level, index) => {
     const levelMode = level.active === level.width * level.height ? 'full' : 'shape';
+    const entry = editing ? editDraft[level.id - 1] : ownLevels[level.id];
+    const reviewStatus = entry?.compareReview?.status;
+    const imageStatus = ['confirmed', 'revision', 'modified'].includes(reviewStatus) ? reviewStatus : 'pending';
+    if (status && status !== imageStatus) return;
     if ((!colors || Number(colors) === level.colors) && (!mode || mode === levelMode)) {
       rows.push({ level, index });
     }
@@ -96,7 +102,7 @@ function render({ progressive = false } = {}) {
   $('competitor-count').textContent = `${rows.length} 关`;
   $('competitor-empty').hidden = rows.length !== 0;
 }
-$('competitor-close').onclick=$('competitor-back').onclick=()=>$('competitor-info').close();$('competitor-colors').onchange=$('competitor-mode').onchange=render;$('reset-competitor').onclick=()=>{$('competitor-colors').value='';$('competitor-mode').value='';render();};$('competitor-clean').onclick=()=>{let active=$('competitor-grid').classList.toggle('clean-view');$('competitor-clean').setAttribute('aria-pressed',String(active));$('competitor-clean').textContent=active?'退出纯净模式':'纯净模式';};fetch('/levels/api/competitor-data/summary').then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{catalog=data.levels;palette=data.palette;catalogRevision=data.revision;[...new Set(catalog.map(x=>x.colors))].sort((a,b)=>a-b).forEach(n=>$('competitor-colors').add(new Option(`${n} 色`,n)));render({ progressive: true });}).catch(()=>{$('competitor-count').textContent='加载失败';$('competitor-empty').hidden=false;$('competitor-empty').textContent='无法读取 NAS 上的竞品数据，请检查 NAS 连接及 GemCrew/foodhunt/competitor-data.json 文件。';});
+$('competitor-close').onclick=$('competitor-back').onclick=()=>$('competitor-info').close();$('competitor-colors').onchange=$('competitor-mode').onchange=$('compare-status').onchange=render;$('reset-competitor').onclick=()=>{$('competitor-colors').value='';$('competitor-mode').value='';$('compare-status').value='';render();};$('competitor-clean').onclick=()=>{let active=$('competitor-grid').classList.toggle('clean-view');$('competitor-clean').setAttribute('aria-pressed',String(active));$('competitor-clean').textContent=active?'退出纯净模式':'纯净模式';};fetch('/levels/api/competitor-data/summary').then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{catalog=data.levels;palette=data.palette;catalogRevision=data.revision;[...new Set(catalog.map(x=>x.colors))].sort((a,b)=>a-b).forEach(n=>$('competitor-colors').add(new Option(`${n} 色`,n)));render({ progressive: true });}).catch(()=>{$('competitor-count').textContent='加载失败';$('competitor-empty').hidden=false;$('competitor-empty').textContent='无法读取 NAS 上的竞品数据，请检查 NAS 连接及 GemCrew/foodhunt/competitor-data.json 文件。';});
 
 $('compare-mode').onclick=async()=>{if(editing)return;if(!comparison){try{const response=await fetch('/levels/api/levels',{cache:'no-store'});if(!response.ok)throw Error();ownLevels=await response.json();}catch{alert('无法读取 GemCrew 关卡数据，请重新登录或检查服务。');return;}}comparison=!comparison;if(!comparison){$('competitor-edit').hidden=true;unlockClicks=0;}$('compare-info-controls').hidden=!comparison;$('competitor-grid').classList.toggle('compare-grid',comparison);$('competitor-grid').classList.toggle('compare-show-details',comparison && showDetails);$('compare-mode').setAttribute('aria-pressed',String(comparison));$('compare-mode').textContent=comparison?'退出 1v1 对比':'1v1 关卡图对比';render();};
 
@@ -113,7 +119,7 @@ $('compare-review-form').onsubmit=async e=>{e.preventDefault();try{const respons
 function updateModifiedPath(){$('compare-modified-path-wrap').hidden=document.querySelector('input[name="compare-review-status"]:checked')?.value!=='modified';}
 document.querySelectorAll('input[name="compare-review-status"]').forEach(input=>input.addEventListener('change',updateModifiedPath));
 
-function setCompareEditing(active){editing=active;$('competitor-edit').hidden=true;$('competitor-cancel').hidden=!active;$('competitor-save').hidden=!active;for(const id of ['competitor-colors','competitor-mode','reset-competitor','compare-mode'])$(id).disabled=active;if(active){$('competitor-colors').value='';$('competitor-mode').value='';}render();}
+function setCompareEditing(active){editing=active;$('competitor-edit').hidden=true;$('competitor-cancel').hidden=!active;$('competitor-save').hidden=!active;for(const id of ['competitor-colors','competitor-mode','compare-status','reset-competitor','compare-mode'])$(id).disabled=active;if(active){$('competitor-colors').value='';$('competitor-mode').value='';$('compare-status').value='';}render();}
 function unlockEdit(){if(editing)return;clearTimeout(unlockTimer);if(++unlockClicks>=8){$('competitor-edit').hidden=false;unlockClicks=0;}}
 $('competitor-unlock').onclick=unlockEdit;$('competitor-unlock').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();unlockEdit();}};
 $('competitor-edit').onclick=async()=>{try{const response=await fetch('/levels/api/levels',{cache:'no-store'});if(!response.ok)throw Error();ownLevels=await response.json();editRevision=response.headers.get('ETag');if(!editRevision)throw Error();editDraft=Array.from({length:1500},(_,i)=>ownLevels[i+1]??null);if(!comparison){comparison=true;$('compare-info-controls').hidden=false;$('competitor-grid').classList.add('compare-grid');$('competitor-grid').classList.toggle('compare-show-details',showDetails);$('compare-mode').setAttribute('aria-pressed','true');$('compare-mode').textContent='退出 1v1 对比';}setCompareEditing(true);}catch{alert('无法读取当前关卡，请检查服务连接或重新登录。');}};
