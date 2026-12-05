@@ -234,7 +234,40 @@
 .card-title .level-unfilled { color: var(--danger); }
 .card-title .level-filled { color: var(--green); }
 .level-link { cursor: pointer; }
-.level-link:hover { text-decoration: underline; }
+.back-to-top {
+  position: fixed;
+  top: 90px;
+  right: max(16px, calc((100vw - var(--page-width)) / 2 - 84px));
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+  color: var(--secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--control-radius);
+  font-size: 12px;
+}
+.back-to-top-arrow {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  color: var(--text);
+  background: var(--raised);
+  border: 1px solid var(--border-hover);
+  border-radius: 50%;
+  box-shadow: 0 4px 16px #0004;
+  font-size: 26px;
+  line-height: 1;
+}
+.back-to-top:hover { color: var(--accent); }
+.back-to-top:hover .back-to-top-arrow { color: var(--accent); border-color: var(--accent); }
+@media (max-width: 1640px) {
+  .back-to-top { top: auto; bottom: 24px; right: 16px; }
+}
 .card-details { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 6px; min-height: 36px; color: var(--secondary); font: 11px var(--mono); }
 .card-details span { white-space: nowrap; }
 .card-details .difficulty-badge { order: 3; padding: 3px 6px; border: 1px solid currentColor; border-radius: 6px; }

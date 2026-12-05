@@ -6,6 +6,15 @@ const previewPixels = new Map();
 const previewLoads = new Map();
 const previewsPerRequest = 64;
 
+const backToTop = $('back-to-top');
+function updateBackToTop() {
+  backToTop.hidden = window.scrollY < 400;
+}
+window.addEventListener('scroll', updateBackToTop, { passive: true });
+window.addEventListener('pageshow', updateBackToTop);
+backToTop.onclick = () => window.scrollTo({ top: 0, behavior: 'instant' });
+updateBackToTop();
+
 async function requestPreviewBatch(ids) {
   try {
     const params = new URLSearchParams({ revision: catalogRevision });
