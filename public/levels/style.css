@@ -365,7 +365,7 @@
 .info-grid span, .info-readonly span { display: block; margin-bottom: 6px; color: var(--secondary); font-size: 12px; }
 .info-grid strong, .info-readonly strong { display: block; color: var(--text); font-size: 13px; overflow-wrap: anywhere; }
 .info-readonly .info-level-note { grid-column: 1 / -1; }
-#info-level-note { white-space: pre-wrap; }
+#info-level-note, #info-picture-description { white-space: pre-wrap; }
 .info-skill-card {
   position: relative;
   grid-column: 1 / -1;

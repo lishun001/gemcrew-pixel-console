@@ -242,6 +242,8 @@ function openInfo(id, entry) {
   $('info-level-skill').textContent=data.levelSkill || '未填写'; $('info-competitor-level').textContent=data.competitorLevel || '未填写';
   setInfoSkillVisible(false);
   $('info-level-note').textContent=data.levelNote || '未填写';
+  $('info-picture-description-wrap').hidden=data.picture!=='是';
+  $('info-picture-description').textContent=data.pictureDescription || '未填写';
   $('info-title').textContent=`第 ${id} 关信息`; $('info-actual-level-id').textContent=data.actualLevelId || '未填写'; $('info-path').textContent=path;
   $('info-cells').textContent=m.cells || '无法识别'; $('info-size').textContent=m.width && m.height ? `${m.width} × ${m.height}` : '无法识别'; $('info-color').textContent=m.color ? `${m.color} 色` : '无法识别';
   const selectedMechanisms=Array.isArray(data.mechanism) ? data.mechanism.filter(Boolean) : (data.mechanism ? [data.mechanism] : []);
@@ -273,10 +275,15 @@ function openDetails(id, entry) {
   [...mechanisms,...selected.filter(x=>!mechanisms.includes(x))].forEach(name=>{const label=document.createElement('label'), input=document.createElement('input'), span=document.createElement('span'); input.type='checkbox';input.value=name;input.checked=selected.includes(name);span.textContent=name;label.append(input,span);$('mechanism-options').append(label);});
   for (const key of ['guide','picture']) { const value=data[key] === '是' || data[key] === '否' ? data[key] : ''; for(const input of document.querySelectorAll(`input[name="${key}"]`)) input.checked=input.value===value; }
   $('guide-note').value=data.guideNote || ''; updateGuideNote();
+  $('picture-description').value=data.pictureDescription || ''; updatePictureDescription();
   $('level-note').value=data.levelNote || '';
   $('details-dialog').showModal();
 }
 function updateGuideNote() { $('guide-note-wrap').hidden=document.querySelector('input[name=\"guide\"]:checked').value !== '是'; }
+function updatePictureDescription() {
+  $('picture-description-wrap').hidden=document.querySelector('input[name="picture"]:checked').value !== '是';
+}
+document.querySelectorAll('input[name="picture"]').forEach(input=>input.addEventListener('change',updatePictureDescription));
 document.querySelectorAll('input[name=\"guide\"]').forEach(input=>input.addEventListener('change',updateGuideNote));
 $('details-close').onclick=$('details-cancel').onclick=()=>$('details-dialog').close();
 $('details-form').onsubmit=async e=>{
@@ -288,6 +295,7 @@ $('details-form').onsubmit=async e=>{
     const previous=typeof detailsEntry==='object' && detailsEntry ? detailsEntry : {};
     current[detailsId]={...previous,path:pathOf(detailsEntry),actualLevelId:actualId,levelSkill:$('level-skill').value.trim(),competitorLevel:$('competitor-level').value.trim(),levelTag:$('level-tag').value,actualDifficulty:$('actual-difficulty').value,mechanism:[...$('mechanism-options').querySelectorAll('input:checked')].map(x=>x.value),guide:document.querySelector('input[name="guide"]:checked').value,picture:document.querySelector('input[name="picture"]:checked').value,guideNote:$('guide-note').value.trim()};
     current[detailsId].levelNote=$('level-note').value.trim();
+    current[detailsId].pictureDescription=$('picture-description').value.trim();
     const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'edit-info','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;} if(!saved.ok) throw Error();
     levels=current;updateOptions();render();$('details-dialog').close();$('toast').textContent='关卡信息已保存';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);
   } catch {alert('保存失败，请确认本地服务仍在运行。');}
