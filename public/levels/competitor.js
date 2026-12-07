@@ -111,12 +111,61 @@ function showCompareInfo(title,cells,size,color){$('competitor-title').textConte
 function compareDetails(cells,size,color){const block=document.createElement('div');block.className='compare-details';for(const [label,value] of [['方块数量',cells],['颜色数',color],['图大小',size]]){const line=document.createElement('div');const name=document.createElement('span');name.textContent=label;const val=document.createElement('strong');val.textContent=value;line.append(name,val);block.append(line);}return block;}
 $('compare-info-toggle').onclick=()=>{showDetails=!showDetails;$('competitor-grid').classList.toggle('compare-show-details',showDetails);$('compare-info-toggle').setAttribute('aria-pressed',String(showDetails));$('compare-info-toggle').textContent=showDetails?'隐藏关卡信息':'显示关卡信息';};
 
-let reviewingId=null, reviewingSnapshot;
-function openCompareReview(id){reviewingId=id;reviewingSnapshot=JSON.stringify(ownLevels[id] ?? null);const review=ownLevels[id]?.compareReview || {};$('compare-review-title').textContent=`第 ${id} 关确认`;document.querySelectorAll('input[name="compare-review-status"]').forEach(el=>el.checked=el.value===(review.status||''));$('compare-review-note').value=review.note||'';$('compare-modified-path').value=review.modifiedPath||'';updateModifiedPath();$('compare-review-dialog').showModal();}
-$('compare-review-close').onclick=$('compare-review-cancel').onclick=()=>$('compare-review-dialog').close();
-$('compare-review-form').onsubmit=async e=>{e.preventDefault();try{const response=await fetch('/levels/api/levels',{cache:'no-store'});if(!response.ok)throw Error();const current=await response.json();if(JSON.stringify(current[reviewingId] ?? null)!==reviewingSnapshot){alert('该关卡已被修改，请退出对比模式后重新进入，再重试。');return;}const existing=current[reviewingId];const entry=typeof existing==='string'?{path:existing}:{...(existing||{})};const status=document.querySelector('input[name="compare-review-status"]:checked')?.value||'';const note=$('compare-review-note').value.trim();const modifiedPath=$('compare-modified-path').value.trim();if(status||note||modifiedPath)entry.compareReview={status,note,modifiedPath};else delete entry.compareReview;if(Object.keys(entry).some(k=>k!=='path')||entry.path)current[reviewingId]=entry;else delete current[reviewingId];const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','If-Match':response.headers.get('ETag'),'X-Level-Action':'compare-review'},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请重试。');return;}if(!saved.ok)throw Error();ownLevels=current;$('compare-review-dialog').close();render();}catch{alert('保存失败，请检查服务连接并重试。');}};
+let reviewingId=null, reviewingSnapshot, reviewingBusy=false;
+function openCompareReview(id){$('compare-apply-status').textContent='';reviewingId=id;reviewingSnapshot=JSON.stringify(ownLevels[id] ?? null);const review=ownLevels[id]?.compareReview || {};$('compare-review-title').textContent=`第 ${id} 关确认`;document.querySelectorAll('input[name="compare-review-status"]').forEach(el=>el.checked=el.value===(review.status||''));$('compare-review-note').value=review.note||'';$('compare-modified-path').value=review.modifiedPath||'';updateModifiedPath();$('compare-review-dialog').showModal();}
+$('compare-review-close').onclick=$('compare-review-cancel').onclick=()=>{if(!reviewingBusy)$('compare-review-dialog').close();};
+$('compare-review-form').onsubmit=async e=>{e.preventDefault();if(reviewingBusy)return;try{const response=await fetch('/levels/api/levels',{cache:'no-store'});if(!response.ok)throw Error();const current=await response.json();if(JSON.stringify(current[reviewingId] ?? null)!==reviewingSnapshot){alert('该关卡已被修改，请退出对比模式后重新进入，再重试。');return;}const existing=current[reviewingId];const entry=typeof existing==='string'?{path:existing}:{...(existing||{})};const status=document.querySelector('input[name="compare-review-status"]:checked')?.value||'';const note=$('compare-review-note').value.trim();const modifiedPath=$('compare-modified-path').value.trim();if(status||note||modifiedPath)entry.compareReview={...entry.compareReview,status,note,modifiedPath};else delete entry.compareReview;if(Object.keys(entry).some(k=>k!=='path')||entry.path)current[reviewingId]=entry;else delete current[reviewingId];const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','If-Match':response.headers.get('ETag'),'X-Level-Action':'compare-review'},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请重试。');return;}if(!saved.ok)throw Error();ownLevels=current;$('compare-review-dialog').close();render();}catch{alert('保存失败，请检查服务连接并重试。');}};
 
-function updateModifiedPath(){$('compare-modified-path-wrap').hidden=document.querySelector('input[name="compare-review-status"]:checked')?.value!=='modified';}
+function updateModifiedPath() {
+  const status = document.querySelector('input[name="compare-review-status"]:checked')?.value;
+  $('compare-modified-path-wrap').hidden = status !== 'modified';
+  $('compare-image-history').hidden = status !== 'confirmed';
+  const entry = ownLevels[reviewingId];
+  const currentPath = typeof entry === 'string' ? entry : entry?.path;
+  const history = Array.isArray(entry?.imageHistory) ? entry.imageHistory : [];
+  const names = history.map(item => item.name);
+  if (!names.length && currentPath) names.push(currentPath.split(/[\\/]/).pop());
+  $('compare-image-history-list').replaceChildren(...names.map((name, index) => {
+    const item = document.createElement('li');
+    const start = name.indexOf('pattern_');
+    item.textContent = `第 ${index + 1} 次：${start < 0 ? name : name.slice(start)}`;
+    return item;
+  }));
+}
+$('compare-review-dialog').oncancel = event => { if (reviewingBusy) event.preventDefault(); };
+$('compare-apply').onclick = async () => {
+  if (reviewingBusy) return;
+  const modifiedPath = $('compare-modified-path').value.trim();
+  if (!modifiedPath) { $('compare-apply-status').textContent = '请填写修改后的图片路径（名称）。'; return; }
+  reviewingBusy = true;
+  const controls = [...$('compare-review-form').elements];
+  for (const control of controls) control.disabled = true;
+  $('compare-apply-status').textContent = '正在查找并应用图片…';
+  try {
+    const read = await fetch('/levels/api/levels', { cache: 'no-store' });
+    if (!read.ok) throw Error('无法读取关卡，请检查服务连接。');
+    const current = await read.json();
+    if (JSON.stringify(current[reviewingId] ?? null) !== reviewingSnapshot) {
+      throw Error('该关卡已被修改，请关闭弹窗，退出对比模式后重新进入，再确认并应用。');
+    }
+    const response = await fetch('/levels/api/apply-modified-image', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': read.headers.get('ETag'), 'X-Level-Action': 'apply-modified-image' },
+      body: JSON.stringify({ id: reviewingId, modifiedPath, note: $('compare-review-note').value.trim() }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || '应用失败，请检查服务连接后重试。');
+    ownLevels = result;
+    render();
+    openCompareReview(reviewingId);
+    $('compare-apply-status').textContent = '';
+  } catch (error) {
+    $('compare-apply-status').textContent = error.message;
+  } finally {
+    reviewingBusy = false;
+    for (const control of controls) control.disabled = false;
+  }
+};
 document.querySelectorAll('input[name="compare-review-status"]').forEach(input=>input.addEventListener('change',updateModifiedPath));
 
 function setCompareEditing(active){editing=active;$('competitor-edit').hidden=true;$('competitor-cancel').hidden=!active;$('competitor-save').hidden=!active;for(const id of ['competitor-colors','competitor-mode','compare-status','reset-competitor','compare-mode'])$(id).disabled=active;if(active){$('competitor-colors').value='';$('competitor-mode').value='';$('compare-status').value='';}render();}

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdir, open, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, opendir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual, promisify } from 'node:util';
@@ -186,6 +186,62 @@ export function createLevelConsole({
     await streamFile(response, source, type);
   }
 
+  function imageName(value) {
+    const name = value.trim().replace(/^["']|["']$/g, '').split(/[\\/]/).pop();
+    const start = name.indexOf('pattern_');
+    return start < 0 ? name : name.slice(start);
+  }
+
+  async function findModifiedImage(value) {
+    const name = imageName(value);
+    if (!name.startsWith('pattern_') || name.includes('\0') || !imageTypes.has(path.extname(name).toLowerCase())) {
+      throw httpError(400, '请输入包含 pattern_ 文件名的图片路径或名称。');
+    }
+    const root = await realpath(imageRoot);
+    const mount = await realpath(nasMountPoint);
+    if (root !== path.join(mount, 'GemCrew', 'pixel')) throw httpError(400, '素材目录路径无效。');
+    const directories = [root];
+    const matches = [];
+    while (directories.length) {
+      const directoryPath = await realpath(directories.pop());
+      if (!isWithin(root, directoryPath)) throw httpError(400, '图片路径超出素材目录。');
+      const directory = await opendir(directoryPath);
+      for await (const entry of directory) {
+        const filename = path.join(directory.path, entry.name);
+        if (entry.isDirectory()) directories.push(filename);
+        else if (entry.isFile() && entry.name.normalize('NFC') === name.normalize('NFC')) {
+          const source = await realpath(filename);
+          if (!isWithin(root, source)) throw httpError(400, '图片路径超出素材目录。');
+          matches.push(source);
+          if (matches.length > 1) throw httpError(400, '素材库中存在多张同名图片，请先处理同名文件后再应用。');
+        }
+      }
+    }
+    if (!matches.length) throw httpError(404, '像素素材库中未找到这张图片，请确认文件已放入素材目录。');
+    return matches[0];
+  }
+
+  async function applyModifiedImage(request, input) {
+    const data = JSON.parse((await readOptional(levelsFile)) ?? '{}');
+    if (request.headers['if-match'] !== '"' + hash(JSON.stringify(data)) + '"') {
+      throw httpError(409, '其他人已修改关卡，请刷新后确认再应用。');
+    }
+    const previous = data[input.id];
+    if (!previous) throw httpError(400, '该关卡尚未配置，请先录入关卡。');
+    const entry = typeof previous === 'string' ? { path: previous } : { ...previous };
+    const source = await findModifiedImage(input.modifiedPath);
+    const history = Array.isArray(entry.imageHistory) ? [...entry.imageHistory] : [];
+    if (entry.path && history.at(-1)?.name !== imageName(entry.path)) history.push({ name: imageName(entry.path) });
+    const name = imageName(source);
+    if (history.at(-1)?.name !== name) history.push({ name, time: new Date().toISOString() });
+    entry.path = source;
+    entry.imageHistory = history;
+    entry.compareReview = { ...entry.compareReview, status: 'confirmed', note: input.note, modifiedPath: input.modifiedPath.trim() };
+    data[input.id] = entry;
+    await saveLevels(request, data);
+    return data;
+  }
+
   async function competitorSource() {
     const mount = await realpath(nasMountPoint);
     const source = await realpath(path.join(nasMountPoint, catalogPath));
@@ -232,6 +288,23 @@ export function createLevelConsole({
   return async function handleLevels(request, response, url) {
     const route = url.pathname;
     const method = request.method;
+
+    if (route === '/levels/api/apply-modified-image' && method === 'POST') {
+      let input;
+      const body = await readBody(request, 16384);
+      try {
+        input = JSON.parse(body);
+      } catch {
+        throw httpError(400, '应用图片参数无效。');
+      }
+      if (!input || !/^[1-9]\d{0,3}$/.test(String(input.id)) || Number(input.id) > 1500 ||
+          typeof input.modifiedPath !== 'string' || !input.modifiedPath.trim() || typeof input.note !== 'string') {
+        throw httpError(400, '请选择关卡并填写修改后的图片路径（名称）。');
+      }
+      const data = await useData(() => applyModifiedImage(request, input));
+      response.setHeader('ETag', '"' + hash(JSON.stringify(data)) + '"');
+      return sendJson(response, 200, data);
+    }
 
     if (route === '/levels/api/levels' && method === 'POST') {
       const body = await readBody(request, 1000000);
