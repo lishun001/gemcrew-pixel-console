@@ -17,12 +17,13 @@ function updateOptions() {
   if (colors.includes(current)) $('colors').value = current;
 }
 function render({ progressive = false } = {}) {
-  const color = $('colors').value, mode = $('mode').value, planning = $('planning').value;
+  const color = $('colors').value, mode = $('mode').value, planning = $('planning').value, difficulty = $('difficulty').value;
   $('configured').innerHTML = `${Object.values(levels).filter(entry => pathOf(entry)).length} <em>/ 1500</em>`;
   const rows = [];
   for (let i = 1; i <= 1500; i++) {
     const entry = editing ? draft[i-1] : (levels[i] || ''), path = pathOf(entry), m = meta(path);
     if ((color && m.color !== color) || (mode && m.mode !== mode) || (planning && (!path || (planning === 'done') !== hasLevelInfo(entry)))) continue;
+    if (difficulty && (!path || entry?.actualDifficulty !== difficulty)) continue;
     rows.push({ i, entry, path, m });
   }
   renderCards($('grid'), rows, ({ i, entry, path, m }) => {
@@ -433,8 +434,8 @@ $('csv-file').onchange = async e => {
 };
 function setEditing(value) {
   editing=value; $('edit').hidden=true; $('edit-cancel').hidden=!value; $('edit-done').hidden=!value;
-  $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('reset').disabled=value; $('open').disabled=value;
-  if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; }
+  $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('difficulty').disabled=value; $('reset').disabled=value; $('open').disabled=value;
+  if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; }
   render();
 }
 $('edit').onclick = async () => {
@@ -447,8 +448,8 @@ $('edit-done').onclick = async () => {
   try { const check=await fetch('/levels/api/levels',{cache:'no-store'}); if(!check.ok) throw Error(); if(JSON.stringify(await check.json()) !== editSnapshot) { alert('关卡数据已在其他页面发生变化，请取消编辑并重新打开，以免覆盖其他修改。'); return; } const res=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'reorder-delete','If-Match':check.headers.get('ETag')},body:JSON.stringify(next)}); if(res.status===409){alert('其他人刚刚修改了数据，请取消编辑并重新打开。');return;} if(!res.ok) throw Error(); levels=next; updateOptions(); setEditing(false); $('toast').textContent='关卡顺序已保存'; $('toast').style.display='block'; setTimeout(()=>$('toast').style.display='none',2500); }
   catch { alert('保存失败，请确认本地服务仍在运行后重试。'); }
 };
-$('colors').onchange = $('mode').onchange = $('planning').onchange = render;
-$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; render(); };
+$('colors').onchange = $('mode').onchange = $('planning').onchange = $('difficulty').onchange = render;
+$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; render(); };
 fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render({ progressive: true })}).catch(()=>{render({ progressive: true }); alert('无法读取关卡数据，请刷新页面或重新登录。')});
 
 let historyRecords=[];
