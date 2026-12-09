@@ -56,6 +56,12 @@ function render({ progressive = false } = {}) {
     } else { const placeholder = document.createElement('div'); placeholder.className = 'placeholder'; placeholder.innerHTML = '<b>＋</b>暂未配置图片'; wrap.prepend(placeholder); if (!editing) { wrap.classList.add('empty-entry'); wrap.setAttribute('role','button'); wrap.setAttribute('tabindex','0'); wrap.setAttribute('aria-label',`为第 ${i} 关录入图片`); wrap.onclick=()=>openEditor(i); wrap.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openEditor(i);}}; } }
     const body = document.createElement('div'); body.className = 'card-body';
     const title = document.createElement('div'); title.className = 'card-title'; const label = document.createElement('div'); label.textContent = `第 ${i} 关${path && !hasLevelInfo(entry) ? '（未制作）' : ''}`; if (path) label.classList.add(hasLevelInfo(entry) ? 'level-filled' : 'level-unfilled'); if (path && !editing) { label.classList.add('level-link'); label.setAttribute('role','button'); label.tabIndex=0; label.setAttribute('aria-label', `录入第 ${i} 关信息`); label.ondblclick = () => openDetails(i,entry); label.onkeydown = e => { if (e.key==='Enter' || e.key===' ') {e.preventDefault(); openDetails(i,entry);} }; } if (path) { const info = document.createElement('button'); info.type='button'; info.className='info-button'; info.textContent='ⓘ'; info.setAttribute('aria-label', `查看第 ${i} 关信息`); info.onclick = e => { e.stopPropagation(); openInfo(i, entry); }; title.append(info); } const details = document.createElement('div'); details.className='card-details'; if(path){ const cells=document.createElement('span');cells.textContent=m.cells ? `${m.cells} 格` : '格数未知';details.append(cells); const difficulty=typeof entry==='object' && entry ? entry.actualDifficulty : ''; const difficultyNames={'无卡点':'easy','微难':'mild','困难':'hard','超级难':'super','变态难':'extreme'}; if(difficulty){const badge=document.createElement('span');badge.className='difficulty-badge difficulty-'+(difficultyNames[difficulty] || 'unknown');badge.textContent=difficulty;details.append(badge);} const color=document.createElement('span');color.textContent=m.color ? `${m.color} 色` : '颜色未知';details.append(color); } title.prepend(label); body.append(title, details);
+    if (path && entry?.guide === '是') {
+      const guide = document.createElement('span');
+      guide.className = 'guide-badge';
+      guide.textContent = '引导关';
+      details.prepend(guide);
+    }
     if (path && entry?.compareReview?.status === 'revision') {
       const status = document.createElement('div');
       status.className = 'level-image-status';
@@ -498,8 +504,14 @@ $('export-form').onsubmit=async e=>{
     const current=await response.json();
     if(!current || typeof current!=='object' || Array.isArray(current)) throw Error('关卡数据格式异常，无法导出。');
     const cell=value=>'"'+String(value??'').replace(/"/g,'""')+'"';
-    const rows=[['关卡序号','实际关卡数字ID','关卡地址']];
-    for(let id=start;id<=end;id++){const entry=current[id],path=pathOf(entry);const actual=entry && typeof entry==='object' ? (entry.actualLevelId??'') : '';rows.push([id,actual,path]);}
+    const rows=[['关卡序号','实际关卡数字ID','关卡地址','关卡机制','引导关类型']];
+    for (let id = start; id <= end; id++) {
+      const entry = current[id], path = pathOf(entry);
+      const data = entry && typeof entry === 'object' ? entry : {};
+      const selectedMechanisms = Array.isArray(data.mechanism) ? data.mechanism.filter(Boolean) : (data.mechanism ? [data.mechanism] : []);
+      const guideType = data.guide === '是' ? (data.guideNote || '') : '';
+      rows.push([id, data.actualLevelId ?? '', path, selectedMechanisms.join('、'), guideType]);
+    }
     const csv='\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=custom?`关卡序列_${start}-${end}.csv`:'关卡序列_全部.csv';document.body.append(link);link.click();link.remove();$('export-dialog').close();setTimeout(()=>URL.revokeObjectURL(url),10000);
   }catch(error){alert(error.message || '导出失败，请检查服务连接后重试。');}finally{button.disabled=false;}

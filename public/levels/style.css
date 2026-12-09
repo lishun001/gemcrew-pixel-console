@@ -271,8 +271,9 @@
 .card-details { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 6px; min-height: 36px; color: var(--secondary); font: 11px var(--mono); }
 .card-details span { white-space: nowrap; }
 .level-image-status { color: var(--danger); font-size: 12px; line-height: 1.3; text-align: center; }
-.card-details .difficulty-badge { order: 3; padding: 3px 6px; border: 1px solid currentColor; border-radius: 6px; }
-.card-details:has(.difficulty-badge)::before { content: ""; order: 2; flex-basis: 100%; height: 0; }
+.card-details :is(.difficulty-badge, .guide-badge) { order: 3; padding: 3px 6px; border: 1px solid currentColor; border-radius: 6px; }
+.card-details:has(.difficulty-badge, .guide-badge)::before { content: ""; order: 2; flex-basis: 100%; height: 0; }
+.card-details .guide-badge { margin-right: auto; color: var(--green); }
 .difficulty-easy { color: var(--green); }
 .difficulty-mild { color: var(--accent); }
 .difficulty-hard { color: var(--pink); }
