@@ -3,6 +3,12 @@ import { renderCards } from './render-cards.js';
 const $ = id => document.getElementById(id);
 let levels = {};
 let editing = false, draft = [], dragged = null, editSnapshot = '';
+const backToTop = $('back-to-top');
+function updateBackToTop() { backToTop.hidden = editing || window.scrollY < 400; }
+window.addEventListener('scroll', updateBackToTop, { passive: true });
+window.addEventListener('pageshow', updateBackToTop);
+backToTop.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+updateBackToTop();
 function pathOf(entry) { return typeof entry === 'string' ? entry : (entry && typeof entry.path === 'string' ? entry.path : ''); }
 function hasLevelInfo(entry) { return entry !== null && typeof entry === 'object' && /^\d+$/.test(String(entry.actualLevelId ?? '').trim()); }
 function meta(path) {
@@ -440,6 +446,7 @@ $('csv-file').onchange = async e => {
 };
 function setEditing(value) {
   editing=value; $('edit').hidden=true; $('edit-cancel').hidden=!value; $('edit-done').hidden=!value;
+  updateBackToTop();
   $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('difficulty').disabled=value; $('reset').disabled=value; $('open').disabled=value;
   if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; }
   render();
