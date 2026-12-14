@@ -192,7 +192,7 @@ export function createLevelConsole({
     return start < 0 ? name : name.slice(start);
   }
 
-  async function findModifiedImage(value) {
+  async function findLibraryImage(value) {
     const name = imageName(value);
     if (!name.startsWith('pattern_') || name.includes('\0') || !imageTypes.has(path.extname(name).toLowerCase())) {
       throw httpError(400, '请输入包含 pattern_ 文件名的图片路径或名称。');
@@ -213,7 +213,7 @@ export function createLevelConsole({
           const source = await realpath(filename);
           if (!isWithin(root, source)) throw httpError(400, '图片路径超出素材目录。');
           matches.push(source);
-          if (matches.length > 1) throw httpError(400, '素材库中存在多张同名图片，请先处理同名文件后再应用。');
+          if (matches.length > 1) throw httpError(400, '素材库中存在多张同名图片，请先处理同名文件。');
         }
       }
     }
@@ -229,7 +229,7 @@ export function createLevelConsole({
     const previous = data[input.id];
     if (!previous) throw httpError(400, '该关卡尚未配置，请先录入关卡。');
     const entry = typeof previous === 'string' ? { path: previous } : { ...previous };
-    const source = await findModifiedImage(input.modifiedPath);
+    const source = await findLibraryImage(input.modifiedPath);
     const history = Array.isArray(entry.imageHistory) ? [...entry.imageHistory] : [];
     if (entry.path && history.at(-1)?.name !== imageName(entry.path)) history.push({ name: imageName(entry.path) });
     const name = imageName(source);
@@ -288,6 +288,28 @@ export function createLevelConsole({
   return async function handleLevels(request, response, url) {
     const route = url.pathname;
     const method = request.method;
+
+    if (route === '/levels/api/resolve-image' && method === 'POST') {
+      let input;
+      try {
+        input = JSON.parse(await readBody(request, 16384));
+      } catch (error) {
+        if (error.status) throw error;
+        throw httpError(400, '图片名称参数无效。');
+      }
+      if (!input || typeof input.name !== 'string' || !input.name.trim()) {
+        throw httpError(400, '请填写图片名称。');
+      }
+      let source;
+      try {
+        source = await findLibraryImage(input.name);
+      } catch (error) {
+        if (error.status === 404) throw httpError(404, '库里没有这张图片。');
+        throw error;
+      }
+      const root = await realpath(imageRoot);
+      return sendJson(response, 200, { path: path.join(legacyImageRoot, path.relative(root, source)) });
+    }
 
     if (route === '/levels/api/apply-modified-image' && method === 'POST') {
       let input;

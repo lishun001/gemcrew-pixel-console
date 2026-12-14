@@ -189,9 +189,10 @@ $('compare-add-dialog').oncancel=event=>{
 };
 $('compare-add-form').onsubmit=async e=>{
   e.preventDefault();
-  const path=$('compare-add-path').value.trim();
-  if(!path.startsWith('/Volumes/ArtPuzzle/GemCrew/pixel/')){
-    alert('请填写 /Volumes/ArtPuzzle/GemCrew/pixel/ 下的图片绝对路径。');
+  let path=$('compare-add-path').value.trim().replace(/^["']|["']$/g, '');
+  if (!path) return;
+  if(path.startsWith('/') && !path.startsWith('/Volumes/ArtPuzzle/GemCrew/pixel/')){
+    alert('请填写 /Volumes/ArtPuzzle/GemCrew/pixel/ 下的图片绝对路径，或包含 pattern_ 的图片名称。');
     return;
   }
   const button=$('compare-add-submit');
@@ -199,6 +200,19 @@ $('compare-add-form').onsubmit=async e=>{
   button.disabled=true;
   $('compare-add-close').disabled=$('compare-add-cancel').disabled=true;
   try {
+    if (!path.startsWith('/')) {
+      const response = await fetch('/levels/api/resolve-image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: path }),
+      });
+      if (!(response.headers.get('content-type') || '').includes('application/json')) {
+        throw Error('无法查找图片，请检查服务连接或重新登录。');
+      }
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || '查找图片失败，请重试。');
+      path = result.path;
+    }
     let current, revision;
     if(!editing){
       const response=await fetch('/levels/api/levels',{cache:'no-store'});
@@ -241,8 +255,8 @@ $('compare-add-form').onsubmit=async e=>{
     const y=window.scrollY;
     render();
     window.scrollTo(0,y);
-  } catch {
-    alert('保存失败，请检查服务连接后重试；图片地址仍保留在弹窗中。');
+  } catch (error) {
+    alert(error.message || '保存失败，请检查服务连接后重试；图片地址仍保留在弹窗中。');
   } finally {
     button.disabled=false;
     $('compare-add-close').disabled=$('compare-add-cancel').disabled=false;
