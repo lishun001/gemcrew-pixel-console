@@ -183,6 +183,9 @@ $('compare-create').onclick = async () => {
     const response = await fetch('/levels/api/levels', { cache: 'no-store' });
     if (!response.ok) throw Error('无法读取关卡，请检查服务连接或重新登录。');
     const current = await response.json();
+    if (JSON.stringify(current[reviewingId] ?? null) !== reviewingSnapshot) {
+      throw Error('该关卡已被修改，请关闭弹窗，退出对比模式后重新进入，再确认并新建。');
+    }
     createRevision = response.headers.get('ETag');
     if (!createRevision) throw Error('无法读取关卡版本，请刷新页面后重试。');
     const available = Array.from({ length: 1500 }, (_, index) => index + 1).find(id => {
@@ -220,13 +223,14 @@ $('compare-create-form').onsubmit = async event => {
     const response = await fetch('/levels/api/create-from-image', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'If-Match': createRevision, 'X-Level-Action': 'single-entry' },
-      body: JSON.stringify({ id: Number(value), modifiedPath: createImagePath }),
+      body: JSON.stringify({ id: Number(value), sourceId: reviewingId, modifiedPath: createImagePath }),
     });
     const result = await response.json();
     if (!response.ok) throw Error(result.error || '新建失败，请检查服务连接后重试。');
     ownLevels = result;
     render();
     $('compare-create-dialog').close();
+    openCompareReview(reviewingId);
     $('compare-apply-status').textContent = `已新建第 ${value} 关`;
   } catch (error) {
     $('compare-create-status').textContent = error.message;

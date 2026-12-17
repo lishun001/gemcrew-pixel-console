@@ -323,6 +323,10 @@ export function createLevelConsole({
           typeof input.modifiedPath !== 'string' || !input.modifiedPath.trim()) {
         throw httpError(400, '请输入 1～1500 的有效关卡 ID 和图片路径（名称）。');
       }
+      if (input.sourceId !== undefined && (!/^[1-9]\d{0,3}$/.test(String(input.sourceId)) ||
+          Number(input.sourceId) > 1500)) {
+        throw httpError(400, '原关卡 ID 无效。');
+      }
       const data = await useData(async () => {
         const current = JSON.parse((await readOptional(levelsFile)) ?? '{}');
         const previous = current[input.id];
@@ -332,8 +336,17 @@ export function createLevelConsole({
         if (request.headers['if-match'] !== '"' + hash(JSON.stringify(current)) + '"') {
           throw httpError(409, '其他人已修改关卡，请重新打开新建弹窗后再试。');
         }
+        const original = current[input.sourceId];
+        if (input.sourceId !== undefined && !(typeof original === 'string' ? original.trim() : original?.path)) {
+          throw httpError(400, '原关卡尚未配置图片，请刷新页面后重试。');
+        }
         const source = await findLibraryImage(input.modifiedPath);
         current[input.id] = { ...(previous && typeof previous === 'object' ? previous : {}), path: source };
+        if (input.sourceId !== undefined) {
+          const entry = typeof original === 'string' ? { path: original } : { ...original };
+          entry.compareReview = { ...entry.compareReview, status: 'confirmed', modifiedPath: '' };
+          current[input.sourceId] = entry;
+        }
         await saveLevels(request, current);
         return current;
       });
