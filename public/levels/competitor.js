@@ -168,6 +168,74 @@ $('compare-apply').onclick = async () => {
 };
 document.querySelectorAll('input[name="compare-review-status"]').forEach(input=>input.addEventListener('change',updateModifiedPath));
 
+let createRevision = null, createImagePath = '', creatingLevel = false;
+$('compare-create').onclick = async () => {
+  if (reviewingBusy) return;
+  createImagePath = $('compare-modified-path').value.trim();
+  if (!createImagePath) {
+    $('compare-apply-status').textContent = '请填写修改后的图片路径（名称）。';
+    return;
+  }
+  reviewingBusy = true;
+  $('compare-create').disabled = true;
+  $('compare-apply-status').textContent = '';
+  try {
+    const response = await fetch('/levels/api/levels', { cache: 'no-store' });
+    if (!response.ok) throw Error('无法读取关卡，请检查服务连接或重新登录。');
+    const current = await response.json();
+    createRevision = response.headers.get('ETag');
+    if (!createRevision) throw Error('无法读取关卡版本，请刷新页面后重试。');
+    const available = Array.from({ length: 1500 }, (_, index) => index + 1).find(id => {
+      const entry = current[id];
+      return !(typeof entry === 'string' ? entry.trim() : entry?.path);
+    });
+    $('compare-create-id').value = '';
+    $('compare-create-hint').textContent = available ? `当前没有配图且 ID 最小的关卡为 ${available}` : '当前 1～1500 关均已配图';
+    $('compare-create-status').textContent = '';
+    $('compare-create-dialog').showModal();
+  } catch (error) {
+    $('compare-apply-status').textContent = error.message;
+  } finally {
+    reviewingBusy = false;
+    $('compare-create').disabled = false;
+  }
+};
+$('compare-create-close').onclick = $('compare-create-cancel').onclick = () => {
+  if (!creatingLevel) $('compare-create-dialog').close();
+};
+$('compare-create-dialog').oncancel = event => { if (creatingLevel) event.preventDefault(); };
+$('compare-create-form').onsubmit = async event => {
+  event.preventDefault();
+  if (creatingLevel) return;
+  const value = $('compare-create-id').value.trim();
+  if (!/^[1-9]\d{0,3}$/.test(value) || Number(value) > 1500) {
+    $('compare-create-status').textContent = '请输入 1～1500 的有效关卡 ID。';
+    return;
+  }
+  creatingLevel = true;
+  const controls = [...$('compare-create-form').elements];
+  for (const control of controls) control.disabled = true;
+  $('compare-create-status').textContent = '正在查找图片并新建关卡…';
+  try {
+    const response = await fetch('/levels/api/create-from-image', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': createRevision, 'X-Level-Action': 'single-entry' },
+      body: JSON.stringify({ id: Number(value), modifiedPath: createImagePath }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || '新建失败，请检查服务连接后重试。');
+    ownLevels = result;
+    render();
+    $('compare-create-dialog').close();
+    $('compare-apply-status').textContent = `已新建第 ${value} 关`;
+  } catch (error) {
+    $('compare-create-status').textContent = error.message;
+  } finally {
+    creatingLevel = false;
+    for (const control of controls) control.disabled = false;
+  }
+};
+
 function setCompareEditing(active){editing=active;$('competitor-edit').hidden=true;$('competitor-cancel').hidden=!active;$('competitor-save').hidden=!active;for(const id of ['competitor-colors','competitor-mode','compare-status','reset-competitor','compare-mode'])$(id).disabled=active;if(active){$('competitor-colors').value='';$('competitor-mode').value='';$('compare-status').value='';}render();}
 function unlockEdit(){if(editing)return;clearTimeout(unlockTimer);if(++unlockClicks>=8){$('competitor-edit').hidden=false;unlockClicks=0;}}
 $('competitor-unlock').onclick=unlockEdit;$('competitor-unlock').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();unlockEdit();}};

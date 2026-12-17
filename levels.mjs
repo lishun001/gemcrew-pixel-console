@@ -311,6 +311,36 @@ export function createLevelConsole({
       return sendJson(response, 200, { path: path.join(legacyImageRoot, path.relative(root, source)) });
     }
 
+    if (route === '/levels/api/create-from-image' && method === 'POST') {
+      let input;
+      try {
+        input = JSON.parse(await readBody(request, 16384));
+      } catch (error) {
+        if (error.status) throw error;
+        throw httpError(400, '新建关卡参数无效。');
+      }
+      if (!input || !/^[1-9]\d{0,3}$/.test(String(input.id)) || Number(input.id) > 1500 ||
+          typeof input.modifiedPath !== 'string' || !input.modifiedPath.trim()) {
+        throw httpError(400, '请输入 1～1500 的有效关卡 ID 和图片路径（名称）。');
+      }
+      const data = await useData(async () => {
+        const current = JSON.parse((await readOptional(levelsFile)) ?? '{}');
+        const previous = current[input.id];
+        if (typeof previous === 'string' ? previous.trim() : previous?.path) {
+          throw httpError(409, '该id已被占用');
+        }
+        if (request.headers['if-match'] !== '"' + hash(JSON.stringify(current)) + '"') {
+          throw httpError(409, '其他人已修改关卡，请重新打开新建弹窗后再试。');
+        }
+        const source = await findLibraryImage(input.modifiedPath);
+        current[input.id] = { ...(previous && typeof previous === 'object' ? previous : {}), path: source };
+        await saveLevels(request, current);
+        return current;
+      });
+      response.setHeader('ETag', '"' + hash(JSON.stringify(data)) + '"');
+      return sendJson(response, 200, data);
+    }
+
     if (route === '/levels/api/apply-modified-image' && method === 'POST') {
       let input;
       const body = await readBody(request, 16384);

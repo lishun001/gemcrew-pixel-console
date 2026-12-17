@@ -370,6 +370,7 @@
 }
 .modal-bottom > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .form-help { margin-top: 16px; }
+#compare-create-hint { color: var(--muted); font-size: 12px; }
 .entry-row { display: flex; align-items: end; gap: 12px; }
 .id-field { flex: 0 0 105px; }
 .path-field { flex: 1; min-width: 0; }
