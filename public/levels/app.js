@@ -449,6 +449,8 @@ $('csv-file').onchange = async e => {
 function setEditing(value) {
   editing=value; $('edit').hidden=true; $('edit-cancel').hidden=!value; $('edit-done').hidden=!value;
   updateBackToTop();
+  $('level-search').hidden=value; $('swap-levels').hidden=!value;
+  if (!value) $('swap-dialog').close();
   $('level-search-input').disabled=value; $('level-search').querySelector('button').disabled=value;
   $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('difficulty').disabled=value; $('reset').disabled=value; $('open').disabled=value;
   if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); }
@@ -458,7 +460,30 @@ $('edit').onclick = async () => {
   try { const res=await fetch('/levels/api/levels',{cache:'no-store'}); if(!res.ok) throw Error(); levels=await res.json(); editSnapshot=JSON.stringify(levels); draft=Array.from({length:1500},(_,i)=>levels[i+1] || ''); setEditing(true); }
   catch { alert('无法读取关卡，请确认本地服务仍在运行。'); }
 };
-$('edit-cancel').onclick = () => { if(confirm('放弃本次拖动和删除的修改吗？')) setEditing(false); };
+$('swap-levels').onclick = () => {
+  if (!editing) return;
+  $('swap-form').reset(); $('swap-error').textContent='';
+  $('swap-dialog').showModal();
+};
+$('swap-close').onclick = $('swap-cancel').onclick = () => $('swap-dialog').close();
+$('swap-form').onsubmit = event => {
+  event.preventDefault();
+  if (!editing) return;
+  const first = Number($('swap-first').value), second = Number($('swap-second').value);
+  const error = $('swap-error'); error.textContent='';
+  if (![first, second].every(id => Number.isInteger(id) && id >= 1 && id <= 1500)) {
+    error.textContent='请输入 1～1500 的关卡序号。'; return;
+  }
+  if (first === second) { error.textContent='请选择两个不同的关卡。'; return; }
+  const guideIds = [first, second].filter(id => draft[id-1]?.guide === '是');
+  if (guideIds.length) { error.textContent=`${guideIds[0]}关是引导关不能交换`; return; }
+  [draft[first-1], draft[second-1]] = [draft[second-1], draft[first-1]];
+  dragged=null;
+  render(); $('swap-dialog').close();
+  $('toast').textContent=`第 ${first} 关与第 ${second} 关已交换，点击“完成”保存。`;
+  $('toast').style.display='block'; setTimeout(()=>$('toast').style.display='none',2500);
+};
+$('edit-cancel').onclick = () => { if(confirm('放弃本次拖动、删除和关卡交换的修改吗？')) setEditing(false); };
 $('edit-done').onclick = async () => {
   const next={}; draft.forEach((path,i)=>{if(path) next[i+1]=path;});
   try { const check=await fetch('/levels/api/levels',{cache:'no-store'}); if(!check.ok) throw Error(); if(JSON.stringify(await check.json()) !== editSnapshot) { alert('关卡数据已在其他页面发生变化，请取消编辑并重新打开，以免覆盖其他修改。'); return; } const res=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'reorder-delete','If-Match':check.headers.get('ETag')},body:JSON.stringify(next)}); if(res.status===409){alert('其他人刚刚修改了数据，请取消编辑并重新打开。');return;} if(!res.ok) throw Error(); levels=next; updateOptions(); setEditing(false); $('toast').textContent='关卡顺序已保存'; $('toast').style.display='block'; setTimeout(()=>$('toast').style.display='none',2500); }
