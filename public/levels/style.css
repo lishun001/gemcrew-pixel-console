@@ -109,6 +109,45 @@
 .gallery-unlock { cursor: pointer; user-select: none; }
 .edit-controls, .competitor-edit-actions { display: flex; align-items: center; gap: 8px; }
 .competitor-edit-actions { margin-inline-start: auto; }
+.gallery-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-inline-start: auto; max-width: 100%; }
+.gallery-tools .edit-controls:has(button:not([hidden])) { margin-inline-start: auto; }
+.gallery-tools .edit-controls:not(:has(button:not([hidden]))) { display: none; }
+.level-search {
+  display: flex;
+  align-items: center;
+  width: 220px;
+  max-width: 100%;
+  height: 30px;
+  background: var(--inset);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.level-search:focus-within { border-color: var(--accent); }
+.level-search input {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.level-search input::placeholder { color: var(--muted); }
+.level-search button {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  flex: 0 0 32px;
+  padding: 4px;
+  color: var(--secondary);
+  background: var(--raised);
+  border: 0;
+  border-left: 1px solid var(--border);
+  border-radius: 0 5px 5px 0;
+}
+.level-search button:hover:not(:disabled) { color: var(--accent); }
+.level-search svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 
 .grid {
   display: grid;

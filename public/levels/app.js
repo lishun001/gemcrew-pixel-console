@@ -2,6 +2,7 @@ import { renderCards } from './render-cards.js';
 
 const $ = id => document.getElementById(id);
 let levels = {};
+let levelSearch = '';
 let editing = false, draft = [], dragged = null, editSnapshot = '';
 const backToTop = $('back-to-top');
 function updateBackToTop() { backToTop.hidden = editing || window.scrollY < 400; }
@@ -28,6 +29,7 @@ function render({ progressive = false } = {}) {
   const rows = [];
   for (let i = 1; i <= 1500; i++) {
     const entry = editing ? draft[i-1] : (levels[i] || ''), path = pathOf(entry), m = meta(path);
+    if (levelSearch && i !== Number(levelSearch) && !String(entry?.actualLevelId ?? '').includes(levelSearch)) continue;
     if ((color && m.color !== color) || (mode && m.mode !== mode) || (planning && (!path || (planning === 'done') !== hasLevelInfo(entry)))) continue;
     if (difficulty && (!path || entry?.actualDifficulty !== difficulty)) continue;
     rows.push({ i, entry, path, m });
@@ -447,8 +449,9 @@ $('csv-file').onchange = async e => {
 function setEditing(value) {
   editing=value; $('edit').hidden=true; $('edit-cancel').hidden=!value; $('edit-done').hidden=!value;
   updateBackToTop();
+  $('level-search-input').disabled=value; $('level-search').querySelector('button').disabled=value;
   $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('difficulty').disabled=value; $('reset').disabled=value; $('open').disabled=value;
-  if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; }
+  if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); }
   render();
 }
 $('edit').onclick = async () => {
@@ -462,7 +465,21 @@ $('edit-done').onclick = async () => {
   catch { alert('保存失败，请确认本地服务仍在运行后重试。'); }
 };
 $('colors').onchange = $('mode').onchange = $('planning').onchange = $('difficulty').onchange = render;
-$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; render(); };
+$('level-search').onsubmit = event => {
+  event.preventDefault();
+  if (editing) return;
+  const input = $('level-search-input'), value = input.value.trim();
+  const match = /^(?:第\s*)?([0-9]+)\s*关?$/.exec(value);
+  input.setCustomValidity(value && !match ? '请输入关卡数字 ID，例如 53 或 53关。' : '');
+  if (!input.reportValidity()) return;
+  levelSearch = match ? match[1].replace(/^0+(?=\d)/, '') : '';
+  render();
+};
+$('level-search-input').oninput = () => {
+  $('level-search-input').setCustomValidity('');
+  if (!$('level-search-input').value.trim() && levelSearch) { levelSearch=''; render(); }
+};
+$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); render(); };
 fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render({ progressive: true })}).catch(()=>{render({ progressive: true }); alert('无法读取关卡数据，请刷新页面或重新登录。')});
 
 let historyRecords=[];
