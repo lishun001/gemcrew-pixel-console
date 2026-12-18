@@ -1,4 +1,5 @@
 import { renderCards } from './render-cards.js';
+import { checkGuideInversions } from './guide-inversions.js';
 
 const $ = id => document.getElementById(id);
 let levels = {};
@@ -518,6 +519,87 @@ $('history-open').onclick=async()=>{
 };
 $('history-close').onclick=()=>$('history-dialog').close();
 $('history-copy').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(historyRecords,null,2));$('toast').textContent='历史记录已复制';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);}catch{alert('复制失败，请展开记录后手动复制。');}};
+
+let inversionCheckRequest = 0, inversionController = null, inversionClickAnywhere = false;
+function renderInversionRows(target, rows, confirmed) {
+  const fragment = document.createDocumentFragment();
+  for (const row of rows) {
+    const tr = document.createElement('tr');
+    tr.className = confirmed ? 'inversion-row' : 'inversion-pending-row';
+    const values = [
+      `第 ${row.id} 关`, row.actualId === '' ? '未填写' : String(row.actualId),
+      confirmed ? `${row.mechanism}引导倒挂` : `${row.mechanism}：${row.reason}`,
+      row.guideId == null ? '未明确' : `第 ${row.guideId} 关`,
+    ];
+    for (const value of values) {
+      const td = document.createElement('td'); td.textContent=value; tr.append(td);
+    }
+    fragment.append(tr);
+  }
+  target.replaceChildren(fragment);
+}
+$('inversion-open').onclick = async () => {
+  const request = ++inversionCheckRequest, inDraft = editing;
+  inversionController?.abort();
+  const controller = new AbortController(); inversionController=controller;
+  inversionClickAnywhere=false;
+  $('inversion-status').textContent='正在检查引导倒挂…';
+  $('inversion-status').className='';
+  $('inversion-source').textContent=inDraft ? '检查范围：全部关卡 · 当前未保存的编辑草稿' : '检查范围：全部关卡 · 最新已保存的关卡序列';
+  $('inversion-table-wrap').hidden=true; $('inversion-pending').hidden=true; $('inversion-notes').hidden=true;
+  $('inversion-rows').replaceChildren(); $('inversion-pending-rows').replaceChildren(); $('inversion-notes-list').replaceChildren();
+  $('inversion-notes').open=false;
+  $('inversion-dialog').showModal();
+  try {
+    let snapshot;
+    if (inDraft) {
+      snapshot=Object.fromEntries(draft.map((entry,index)=>[index+1,entry]));
+    } else {
+      const response=await fetch('/levels/api/levels',{cache:'no-store',signal:controller.signal});
+      if (!response.ok || !(response.headers.get('content-type') || '').includes('application/json')) {
+        throw new Error('无法读取关卡数据，请确认服务正常并重新登录后再检查。');
+      }
+      snapshot=await response.json();
+    }
+    if (request !== inversionCheckRequest || !$('inversion-dialog').open) return;
+    const result=checkGuideInversions(snapshot);
+    const uncertain=result.pending.length || result.issues.length || result.unresolved.length;
+    if (result.inversions.length) {
+      const count=new Set(result.inversions.map(row=>row.id)).size;
+      $('inversion-status').textContent=`发现 ${count} 个倒挂关卡，共 ${result.inversions.length} 项引导倒挂。`;
+      $('inversion-status').className='inversion-warning';
+      renderInversionRows($('inversion-rows'),result.inversions,true);
+      $('inversion-table-wrap').hidden=false;
+    } else if (uncertain) {
+      $('inversion-status').textContent='未发现已确认的引导倒挂，以下信息仍需确认。';
+    } else {
+      $('inversion-status').textContent='无引导倒挂';
+      inversionClickAnywhere=true;
+    }
+    if (result.pending.length) {
+      renderInversionRows($('inversion-pending-rows'),result.pending,false);
+      $('inversion-pending').hidden=false;
+    }
+    if (result.issues.length || result.unresolved.length) {
+      const notes=[...result.issues,...result.unresolved];
+      $('inversion-notes-summary').textContent=`待补充或确认的信息（${notes.length} 条）`;
+      const fragment=document.createDocumentFragment();
+      for (const note of notes) {const li=document.createElement('li');li.textContent=note;fragment.append(li);}
+      $('inversion-notes-list').append(fragment); $('inversion-notes').hidden=false;
+    }
+  } catch (error) {
+    if (request !== inversionCheckRequest || controller.signal.aborted) return;
+    $('inversion-status').textContent=error.message || '检查失败，请稍后重试。';
+    $('inversion-status').className='inversion-warning';
+  }
+};
+$('inversion-close').onclick=()=>$('inversion-dialog').close();
+$('inversion-dialog').onclick=event=>{
+  if (inversionClickAnywhere || event.target === $('inversion-dialog')) $('inversion-dialog').close();
+};
+$('inversion-dialog').onclose=()=>{
+  inversionCheckRequest++; inversionController?.abort(); inversionClickAnywhere=false;
+};
 
 async function checkNas() {
   const warning=$('nas-warning');

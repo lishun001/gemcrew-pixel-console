@@ -378,6 +378,24 @@
 .compare-image-note strong { display: block; margin-bottom: 4px; }
 
 .level-page dialog { width: min(720px, 100% - 28px); padding: 22px; }
+.level-page #inversion-dialog { width: min(880px, 100% - 28px); max-height: calc(100dvh - 28px); overflow: auto; }
+.inversion-content { min-width: 0; }
+.level-page .inversion-source, .level-page .inversion-dismiss-hint { margin: 14px 0; color: var(--muted); font-size: 12px; }
+#inversion-status { margin: 14px 0; color: var(--text); font-size: 15px; font-weight: 600; }
+.level-page #inversion-status.inversion-warning { color: var(--danger); }
+.inversion-table-wrap { margin-top: 16px; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--control-radius); }
+.inversion-table { width: 100%; min-width: 460px; border-collapse: collapse; font-size: 13px; line-height: 1.6; }
+.inversion-table caption { padding: 10px 12px; color: var(--secondary); text-align: left; }
+.inversion-table th, .inversion-table td { padding: 10px 12px; border-top: 1px solid var(--border); text-align: left; overflow-wrap: anywhere; }
+.inversion-table th { color: var(--secondary); background: var(--inset); font-size: 12px; }
+.inversion-table .inversion-row { color: var(--danger); background: #ff63531c; }
+.inversion-table .inversion-row td { border-top-color: #ff635340; }
+.inversion-pending { margin-top: 20px; }
+.inversion-pending h3 { margin: 0; font-size: 14px; color: var(--secondary); }
+.inversion-pending-row { color: var(--secondary); }
+.inversion-notes { margin-top: 18px; color: var(--secondary); font-size: 13px; line-height: 1.6; }
+.inversion-notes summary { cursor: pointer; }
+.inversion-notes ul { padding-left: 20px; overflow-wrap: anywhere; }
 .modal-head, .modal-bottom {
   display: flex;
   align-items: center;

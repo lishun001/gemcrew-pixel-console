@@ -70,6 +70,7 @@ const publicFiles = new Map([
   ['/levels/competitor.html', ['levels/competitor.html', 'text/html; charset=utf-8']],
   ['/levels/style.css', ['levels/style.css', 'text/css; charset=utf-8']],
   ['/levels/render-cards.js', ['levels/render-cards.js', 'text/javascript; charset=utf-8']],
+  ['/levels/guide-inversions.js', ['levels/guide-inversions.js', 'text/javascript; charset=utf-8']],
   ['/levels/app.js', ['levels/app.js', 'text/javascript; charset=utf-8']],
   ['/levels/competitor.js', ['levels/competitor.js', 'text/javascript; charset=utf-8']],
   ['/levels/' + encodeURIComponent('关卡导入模板.csv'), ['levels/关卡导入模板.csv', 'text/csv; charset=utf-8']],
