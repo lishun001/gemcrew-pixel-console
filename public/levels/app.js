@@ -26,6 +26,7 @@ function updateOptions() {
 }
 function render({ progressive = false } = {}) {
   const color = $('colors').value, mode = $('mode').value, planning = $('planning').value, difficulty = $('difficulty').value, levelType = $('level-type').value;
+  const tagFilter = ['normal', 'hard', 'super hard'].includes(levelType) ? levelType : '';
   $('configured').innerHTML = `${Object.values(levels).filter(entry => pathOf(entry)).length} <em>/ 1500</em>`;
   const rows = [];
   for (let i = 1; i <= 1500; i++) {
@@ -34,6 +35,7 @@ function render({ progressive = false } = {}) {
     if ((levelType === 'guide' && entry?.guide !== '是') ||
         (levelType === 'pending' && (!path || hasActualId || entry?.compareReview?.status === 'revision')) ||
         (levelType === 'configured' && (!path || hasActualId))) continue;
+    if (tagFilter && (!path || entry?.levelTag !== tagFilter)) continue;
     if (levelSearch && i !== Number(levelSearch) && !String(entry?.actualLevelId ?? '').includes(levelSearch)) continue;
     if ((color && m.color !== color) || (mode && m.mode !== mode) || (planning && (!path || (planning === 'done') !== hasLevelInfo(entry)))) continue;
     if (difficulty && (!path || entry?.actualDifficulty !== difficulty)) continue;
