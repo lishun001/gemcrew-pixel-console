@@ -1,5 +1,5 @@
 import { renderCards } from './render-cards.js';
-import { checkGuideInversions } from './guide-inversions.js';
+import { checkGuideInversions, mechanisms, guideProps } from './guide-inversions.js?v=guide-types1';
 
 const $ = id => document.getElementById(id);
 let levels = {};
@@ -25,11 +25,14 @@ function updateOptions() {
   if (colors.includes(current)) $('colors').value = current;
 }
 function render({ progressive = false } = {}) {
-  const color = $('colors').value, mode = $('mode').value, planning = $('planning').value, difficulty = $('difficulty').value;
+  const color = $('colors').value, mode = $('mode').value, planning = $('planning').value, difficulty = $('difficulty').value, levelType = $('level-type').value;
   $('configured').innerHTML = `${Object.values(levels).filter(entry => pathOf(entry)).length} <em>/ 1500</em>`;
   const rows = [];
   for (let i = 1; i <= 1500; i++) {
     const entry = editing ? draft[i-1] : (levels[i] || ''), path = pathOf(entry), m = meta(path);
+    if ((levelType === 'guide' && entry?.guide !== '是') ||
+        (levelType === 'pending' && (!path || entry?.compareReview?.status === 'revision')) ||
+        (levelType === 'configured' && !path)) continue;
     if (levelSearch && i !== Number(levelSearch) && !String(entry?.actualLevelId ?? '').includes(levelSearch)) continue;
     if ((color && m.color !== color) || (mode && m.mode !== mode) || (planning && (!path || (planning === 'done') !== hasLevelInfo(entry)))) continue;
     if (difficulty && (!path || entry?.actualDifficulty !== difficulty)) continue;
@@ -285,7 +288,6 @@ function setInfoSkillVisible(visible) {
   button.title = label;
 }
 $('info-skill-toggle').onclick = () => setInfoSkillVisible($('info-level-skill').hidden);
-const mechanisms = ['盒子问号贴纸','问号方块（棋盘）','钥匙和锁','饼干覆盖','木板覆盖+锤子','大型目标','管道','方块喷射','冰冻盒子','盒子开关','交换盒子','钳夹','诅咒盒子','合并器','蜘蛛','绑定'];
 let detailsId, detailsEntry;
 function openDetails(id, entry) {
   detailsId=id; detailsEntry=entry; const data=typeof entry==='object' && entry ? entry : {};
@@ -296,12 +298,27 @@ function openDetails(id, entry) {
   // Preserve previously entered mechanisms that are not in the current list.
   [...mechanisms,...selected.filter(x=>!mechanisms.includes(x))].forEach(name=>{const label=document.createElement('label'), input=document.createElement('input'), span=document.createElement('span'); input.type='checkbox';input.value=name;input.checked=selected.includes(name);span.textContent=name;label.append(input,span);$('mechanism-options').append(label);});
   for (const key of ['guide','picture']) { const value=data[key] === '是' || data[key] === '否' ? data[key] : ''; for(const input of document.querySelectorAll(`input[name="${key}"]`)) input.checked=input.value===value; }
-  $('guide-note').value=data.guideNote || ''; updateGuideNote();
+  const legacyGuide = typeof data.guideNote === 'string' ? data.guideNote.trim() : '';
+  const guideMechanisms = [...new Set([...mechanisms,...selected.filter(name=>typeof name==='string' && name.trim()).map(name=>name.trim())])];
+  $('guide-note').replaceChildren(new Option('请选择引导类型', ''));
+  for (const [label, values] of [['机制',guideMechanisms], ['道具',guideProps]]) {
+    const group=document.createElement('optgroup'); group.label=label;
+    for (const value of values) group.append(new Option(value,value));
+    $('guide-note').append(group);
+  }
+  $('guide-note').value=[...guideMechanisms,...guideProps].includes(legacyGuide) ? legacyGuide : '';
+  $('guide-legacy-note').hidden=!legacyGuide || !!$('guide-note').value;
+  $('guide-legacy-note').textContent=legacyGuide && !$('guide-note').value ? `原引导备注：${data.guideNote}。请确认并选择对应引导类型。` : '';
+  updateGuideNote();
   $('picture-description').value=data.pictureDescription || ''; updatePictureDescription();
   $('level-note').value=data.levelNote || '';
   $('details-dialog').showModal();
 }
-function updateGuideNote() { $('guide-note-wrap').hidden=document.querySelector('input[name=\"guide\"]:checked').value !== '是'; }
+function updateGuideNote() {
+  const isGuide=document.querySelector('input[name="guide"]:checked').value === '是';
+  $('guide-note-wrap').hidden=!isGuide;
+  $('guide-note').required=isGuide; $('guide-note').disabled=!isGuide;
+}
 function updatePictureDescription() {
   $('picture-description-wrap').hidden=document.querySelector('input[name="picture"]:checked').value !== '是';
 }
@@ -311,11 +328,13 @@ $('details-close').onclick=$('details-cancel').onclick=()=>$('details-dialog').c
 $('details-form').onsubmit=async e=>{
   e.preventDefault();
   const actualId=$('actual-level-id').value.trim(); if(actualId && !/^\d+$/.test(actualId)){alert('实际关卡数字 ID 只能填写数字。');return;}
+  const isGuide=document.querySelector('input[name="guide"]:checked').value === '是';
+  if (isGuide && !$('guide-note').reportValidity()) return;
   try {
     const response=await fetch('/levels/api/levels',{cache:'no-store'}); if(!response.ok) throw Error(); const current=await response.json();
     if(JSON.stringify(current[detailsId])!==JSON.stringify(detailsEntry)) {alert('该关卡已发生变化，请关闭窗口后重新打开。');return;}
     const previous=typeof detailsEntry==='object' && detailsEntry ? detailsEntry : {};
-    current[detailsId]={...previous,path:pathOf(detailsEntry),actualLevelId:actualId,levelSkill:$('level-skill').value.trim(),competitorLevel:$('competitor-level').value.trim(),levelTag:$('level-tag').value,actualDifficulty:$('actual-difficulty').value,mechanism:[...$('mechanism-options').querySelectorAll('input:checked')].map(x=>x.value),guide:document.querySelector('input[name="guide"]:checked').value,picture:document.querySelector('input[name="picture"]:checked').value,guideNote:$('guide-note').value.trim()};
+    current[detailsId]={...previous,path:pathOf(detailsEntry),actualLevelId:actualId,levelSkill:$('level-skill').value.trim(),competitorLevel:$('competitor-level').value.trim(),levelTag:$('level-tag').value,actualDifficulty:$('actual-difficulty').value,mechanism:[...$('mechanism-options').querySelectorAll('input:checked')].map(x=>x.value),guide:document.querySelector('input[name="guide"]:checked').value,picture:document.querySelector('input[name="picture"]:checked').value,guideNote:isGuide ? $('guide-note').value : (previous.guideNote || '')};
     current[detailsId].levelNote=$('level-note').value.trim();
     current[detailsId].pictureDescription=$('picture-description').value.trim();
     const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'edit-info','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;} if(!saved.ok) throw Error();
@@ -453,8 +472,8 @@ function setEditing(value) {
   $('level-search').hidden=value; $('swap-levels').hidden=!value;
   if (!value) $('swap-dialog').close();
   $('level-search-input').disabled=value; $('level-search').querySelector('button').disabled=value;
-  $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('difficulty').disabled=value; $('reset').disabled=value; $('open').disabled=value;
-  if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); }
+  $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('difficulty').disabled=value; $('level-type').disabled=value; $('reset').disabled=value; $('open').disabled=value;
+  if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); }
   render();
 }
 $('edit').onclick = async () => {
@@ -490,7 +509,7 @@ $('edit-done').onclick = async () => {
   try { const check=await fetch('/levels/api/levels',{cache:'no-store'}); if(!check.ok) throw Error(); if(JSON.stringify(await check.json()) !== editSnapshot) { alert('关卡数据已在其他页面发生变化，请取消编辑并重新打开，以免覆盖其他修改。'); return; } const res=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'reorder-delete','If-Match':check.headers.get('ETag')},body:JSON.stringify(next)}); if(res.status===409){alert('其他人刚刚修改了数据，请取消编辑并重新打开。');return;} if(!res.ok) throw Error(); levels=next; updateOptions(); setEditing(false); $('toast').textContent='关卡顺序已保存'; $('toast').style.display='block'; setTimeout(()=>$('toast').style.display='none',2500); }
   catch { alert('保存失败，请确认本地服务仍在运行后重试。'); }
 };
-$('colors').onchange = $('mode').onchange = $('planning').onchange = $('difficulty').onchange = render;
+$('colors').onchange = $('mode').onchange = $('planning').onchange = $('difficulty').onchange = $('level-type').onchange = render;
 $('level-search').onsubmit = event => {
   event.preventDefault();
   if (editing) return;
@@ -505,7 +524,7 @@ $('level-search-input').oninput = () => {
   $('level-search-input').setCustomValidity('');
   if (!$('level-search-input').value.trim() && levelSearch) { levelSearch=''; render(); }
 };
-$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); render(); };
+$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); render(); };
 fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render({ progressive: true })}).catch(()=>{render({ progressive: true }); alert('无法读取关卡数据，请刷新页面或重新登录。')});
 
 let historyRecords=[];
@@ -563,7 +582,7 @@ $('inversion-open').onclick = async () => {
     }
     if (request !== inversionCheckRequest || !$('inversion-dialog').open) return;
     const result=checkGuideInversions(snapshot);
-    const uncertain=result.pending.length || result.issues.length || result.unresolved.length;
+    const uncertain=result.pending.length || result.issues.length || result.unresolved.length || result.limitations.length;
     if (result.inversions.length) {
       const count=new Set(result.inversions.map(row=>row.id)).size;
       $('inversion-status').textContent=`发现 ${count} 个倒挂关卡，共 ${result.inversions.length} 项引导倒挂。`;
@@ -580,8 +599,8 @@ $('inversion-open').onclick = async () => {
       renderInversionRows($('inversion-pending-rows'),result.pending,false);
       $('inversion-pending').hidden=false;
     }
-    if (result.issues.length || result.unresolved.length) {
-      const notes=[...result.issues,...result.unresolved];
+    if (result.issues.length || result.unresolved.length || result.limitations.length) {
+      const notes=[...result.issues,...result.unresolved,...result.limitations];
       $('inversion-notes-summary').textContent=`待补充或确认的信息（${notes.length} 条）`;
       const fragment=document.createDocumentFragment();
       for (const note of notes) {const li=document.createElement('li');li.textContent=note;fragment.append(li);}
