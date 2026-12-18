@@ -657,13 +657,14 @@ $('export-form').onsubmit=async e=>{
     const current=await response.json();
     if(!current || typeof current!=='object' || Array.isArray(current)) throw Error('关卡数据格式异常，无法导出。');
     const cell=value=>'"'+String(value??'').replace(/"/g,'""')+'"';
-    const rows=[['关卡序号','实际关卡数字ID','关卡地址','关卡机制','引导关类型']];
+    const tagCodes=new Map([['normal',0],['hard',1],['super hard',2]]);
+    const rows=[['关卡序号','实际关卡数字ID','关卡地址','关卡机制','引导关类型','关卡难度标签']];
     for (let id = start; id <= end; id++) {
       const entry = current[id], path = pathOf(entry);
       const data = entry && typeof entry === 'object' ? entry : {};
       const selectedMechanisms = Array.isArray(data.mechanism) ? data.mechanism.filter(Boolean) : (data.mechanism ? [data.mechanism] : []);
       const guideType = data.guide === '是' ? (data.guideNote || '') : '';
-      rows.push([id, data.actualLevelId ?? '', path, selectedMechanisms.join('、'), guideType]);
+      rows.push([id, data.actualLevelId ?? '', path, selectedMechanisms.join('、'), guideType, tagCodes.get(data.levelTag) ?? '']);
     }
     const csv='\ufeff'+rows.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download=custom?`关卡序列_${start}-${end}.csv`:'关卡序列_全部.csv';document.body.append(link);link.click();link.remove();$('export-dialog').close();setTimeout(()=>URL.revokeObjectURL(url),10000);
