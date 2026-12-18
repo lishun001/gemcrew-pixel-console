@@ -30,9 +30,10 @@ function render({ progressive = false } = {}) {
   const rows = [];
   for (let i = 1; i <= 1500; i++) {
     const entry = editing ? draft[i-1] : (levels[i] || ''), path = pathOf(entry), m = meta(path);
+    const hasActualId = String(entry?.actualLevelId ?? '').trim() !== '';
     if ((levelType === 'guide' && entry?.guide !== '是') ||
-        (levelType === 'pending' && (!path || entry?.compareReview?.status === 'revision')) ||
-        (levelType === 'configured' && !path)) continue;
+        (levelType === 'pending' && (!path || hasActualId || entry?.compareReview?.status === 'revision')) ||
+        (levelType === 'configured' && (!path || hasActualId))) continue;
     if (levelSearch && i !== Number(levelSearch) && !String(entry?.actualLevelId ?? '').includes(levelSearch)) continue;
     if ((color && m.color !== color) || (mode && m.mode !== mode) || (planning && (!path || (planning === 'done') !== hasLevelInfo(entry)))) continue;
     if (difficulty && (!path || entry?.actualDifficulty !== difficulty)) continue;
