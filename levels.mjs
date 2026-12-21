@@ -70,13 +70,14 @@ export function createLevelConsole({
 }) {
   const { levelsFile, historyFile, backupDirectory } = levelRecordPaths(dataDirectory);
   const pendingFile = path.join(dataDirectory, 'pending-save.json');
+  const artRequestsFile = path.join(dataDirectory, 'art-requests.json');
   const imageRoot = path.join(nasMountPoint, 'GemCrew', 'pixel');
   const catalogPath = path.join('GemCrew', 'foodhunt', 'competitor-data.json');
   const getCompetitorCatalog = createCompetitorCatalog();
   let dataQueue = Promise.resolve();
 
   async function backup(reason) {
-    const filenames = ['levels.json', 'history.jsonl'];
+    const filenames = ['levels.json', 'history.jsonl', 'art-requests.json'];
     const present = await Promise.all(filenames.map(async name => {
       try {
         if (!(await stat(path.join(dataDirectory, name))).isFile()) throw new Error('关卡数据路径必须是文件。');
@@ -221,6 +222,74 @@ export function createLevelConsole({
     return matches[0];
   }
 
+  async function resolveArtRequestImage(value) {
+    if (typeof value !== 'string' || !value.trim() || !path.isAbsolute(value) || value.includes('\0')) {
+      throw httpError(400, '请填写 NAS 图片的绝对路径。');
+    }
+    const normalized = path.resolve(value.trim());
+    const filename = isWithin(legacyImageRoot, normalized) ?
+      path.join(imageRoot, path.relative(legacyImageRoot, normalized)) : normalized;
+    if (!imageTypes.has(path.extname(filename).toLowerCase()) || !isWithin(imageRoot, filename)) {
+      throw httpError(400, 'NAS 图片路径必须位于 GemCrew/pixel 素材目录内。');
+    }
+    const mount = await realpath(nasMountPoint);
+    const root = await realpath(imageRoot);
+    if (root !== path.join(mount, 'GemCrew', 'pixel')) throw httpError(400, '素材目录路径无效。');
+    let source;
+    try {
+      source = await realpath(filename);
+    } catch (error) {
+      if (error.code === 'ENOENT') throw httpError(404, '找不到这张 NAS 图片。');
+      throw error;
+    }
+    if (!isWithin(root, source) || !imageTypes.has(path.extname(source).toLowerCase())) {
+      throw httpError(400, 'NAS 图片路径无效。');
+    }
+    return path.join(legacyImageRoot, path.relative(root, source));
+  }
+
+  async function readArtRequests() {
+    const source = await readOptional(artRequestsFile);
+    if (source === null) return [];
+    const items = JSON.parse(source);
+    if (!Array.isArray(items)) throw httpError(503, '美术需求数据格式异常。');
+    return items;
+  }
+
+  async function saveArtRequest(request, input) {
+    const previous = await readArtRequests();
+    if (request.headers['if-match'] !== '"' + hash(JSON.stringify(previous)) + '"') {
+      throw httpError(409, '美术需求已在其他页面更新，请刷新后重试。');
+    }
+    let image;
+    if (input.sourceType === 'nas') {
+      image = { type: 'nas', path: await resolveArtRequestImage(input.imagePath) };
+    } else if (input.sourceType === 'competitor') {
+      const id = Number(input.competitorLevelId);
+      if (!Number.isSafeInteger(id) || id < 1) throw httpError(400, '请选择有效的竞品关卡。');
+      let catalog;
+      try {
+        catalog = await getCompetitorCatalog(await competitorSource());
+      } catch {
+        throw httpError(503, '无法读取竞品关卡，请确认 NAS 连接后重试。');
+      }
+      if (!catalog.previews.has(id)) throw httpError(404, '找不到该竞品关卡。');
+      image = { type: 'competitor', levelId: id };
+    } else {
+      throw httpError(400, '请选择美术参考图来源。');
+    }
+    const item = {
+      id: randomBytes(12).toString('hex'),
+      image,
+      description: typeof input.description === 'string' ? input.description.trim() : '',
+      createdAt: new Date().toISOString(),
+    };
+    await backup('before-art-request');
+    const next = [...previous, item];
+    await writeAtomic(artRequestsFile, JSON.stringify(next, null, 2) + '\n');
+    return next;
+  }
+
   async function applyModifiedImage(request, input) {
     const data = JSON.parse((await readOptional(levelsFile)) ?? '{}');
     if (request.headers['if-match'] !== '"' + hash(JSON.stringify(data)) + '"') {
@@ -288,6 +357,30 @@ export function createLevelConsole({
   return async function handleLevels(request, response, url) {
     const route = url.pathname;
     const method = request.method;
+
+    if (route === '/levels/api/art-requests' && method === 'GET') {
+      const items = await useData(readArtRequests);
+      response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');
+      return sendJson(response, 200, items);
+    }
+
+    if (route === '/levels/api/art-requests' && method === 'POST') {
+      let input;
+      try {
+        input = JSON.parse(await readBody(request, 16384));
+      } catch (error) {
+        if (error.status) throw error;
+        throw httpError(400, '美术需求参数无效。');
+      }
+      if (!input || typeof input !== 'object' || Array.isArray(input) ||
+          !['nas', 'competitor'].includes(input.sourceType) ||
+          typeof input.description !== 'string' || Array.from(input.description).length > 2000) {
+        throw httpError(400, '请填写有效的美术需求图片和描述。');
+      }
+      const items = await useData(() => saveArtRequest(request, input));
+      response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');
+      return sendJson(response, 201, items);
+    }
 
     if (route === '/levels/api/resolve-image' && method === 'POST') {
       let input;

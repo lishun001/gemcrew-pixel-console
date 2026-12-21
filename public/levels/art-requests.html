@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>GemCrew · 美术需求</title>
   <link rel="stylesheet" href="/console.css">
-  <link rel="stylesheet" href="style.css?v=20261217-art-requests1">
-  <script type="module" src="art-requests.js?v=20261217-art-requests1"></script>
+  <link rel="stylesheet" href="style.css?v=20261221-art-add1">
+  <script type="module" src="art-requests.js?v=20261221-art-add1"></script>
 </head>
 <body class="level-page">
   <!-- console-nav -->
@@ -16,13 +16,46 @@
     </div>
     <section class="gallery">
       <div class="gallery-head">
-        <h2>已确认的关卡需求 <span class="gallery-count" id="art-request-count">正在读取</span></h2>
+        <h2>美术需求 <span class="gallery-count" id="art-request-count">正在读取</span></h2>
       </div>
-      <p class="form-help">左侧为对应引导关的美术参考，右侧为提前出现该机制的 GEMCREW 关卡。</p>
+      <p class="form-help">机制需求左侧为对应引导关的美术参考，右侧为提前出现该机制的 GEMCREW 关卡。</p>
       <p id="art-request-error" class="scan-warning" role="status" hidden></p>
       <div id="art-request-grid" class="grid compare-grid"></div>
-      <div id="art-request-empty" class="no-results" hidden>当前没有已确认的美术需求。</div>
     </section>
   </main>
+  <dialog id="art-request-dialog" aria-labelledby="art-request-dialog-title">
+    <form id="art-request-form">
+      <div class="modal-head">
+        <h2 id="art-request-dialog-title">添加美术需求</h2>
+        <button type="button" id="art-request-close" class="close" aria-label="关闭">×</button>
+      </div>
+      <fieldset class="planner-status">
+        <legend>美术参考图来源</legend>
+        <label><input type="radio" name="art-request-source" value="nas" checked> NAS 图片路径</label>
+        <label><input type="radio" name="art-request-source" value="competitor"> 竞品关卡</label>
+      </fieldset>
+      <div id="art-request-nas-wrap">
+        <label for="art-request-image-path">NAS 图片绝对路径</label>
+        <input id="art-request-image-path" class="info-input" type="text" autocomplete="off" placeholder="/Volumes/ArtPuzzle/GemCrew/pixel/图片.png" required>
+      </div>
+      <div id="art-request-competitor-wrap" hidden>
+        <label for="art-request-competitor-id">竞品关卡</label>
+        <select id="art-request-competitor-id" class="info-input" disabled required>
+          <option value="">请选择竞品关卡</option>
+        </select>
+        <div id="art-request-competitor-preview" class="art-request-competitor-preview" hidden></div>
+      </div>
+      <label for="art-request-description">文字描述 <span class="optional">选填</span></label>
+      <textarea id="art-request-description" maxlength="2000" placeholder="请输入美术需求描述"></textarea>
+      <p id="art-request-status" class="form-help" role="status"></p>
+      <div class="modal-bottom">
+        <span></span>
+        <div>
+          <button type="button" id="art-request-cancel" class="secondary">取消</button>
+          <button type="submit" id="art-request-submit" class="primary">添加需求</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

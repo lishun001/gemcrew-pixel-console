@@ -87,6 +87,7 @@ const recordFiles = new Map([
   ['素材反馈', feedbackFile],
   ['关卡配置', levelsFile],
   ['关卡操作历史', historyFile],
+  ['美术需求', path.join(levelDataDirectory, 'art-requests.json')],
 ]);
 const siteAuth = createSiteAuth(path.join(levelDataDirectory, 'password.sha256'), consoleTabs);
 
