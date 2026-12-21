@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>GemCrew · 美术需求</title>
+  <link rel="stylesheet" href="/console.css">
+  <link rel="stylesheet" href="style.css?v=20261217-art-requests1">
+  <script type="module" src="art-requests.js?v=20261217-art-requests1"></script>
+</head>
+<body class="level-page">
+  <!-- console-nav -->
+  <main class="main">
+    <div class="level-heading">
+      <h1 class="page-title">美术需求</h1>
+    </div>
+    <section class="gallery">
+      <div class="gallery-head">
+        <h2>已确认的关卡需求 <span class="gallery-count" id="art-request-count">正在读取</span></h2>
+      </div>
+      <p class="form-help">左侧为对应引导关的美术参考，右侧为提前出现该机制的 GEMCREW 关卡。</p>
+      <p id="art-request-error" class="scan-warning" role="status" hidden></p>
+      <div id="art-request-grid" class="grid compare-grid"></div>
+      <div id="art-request-empty" class="no-results" hidden>当前没有已确认的美术需求。</div>
+    </section>
+  </main>
+</body>
+</html>
