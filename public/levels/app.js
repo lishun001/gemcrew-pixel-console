@@ -4,6 +4,7 @@ import { checkGuideInversions, mechanisms, guideProps } from './guide-inversions
 const $ = id => document.getElementById(id);
 let levels = {};
 let levelSearch = '';
+let levelRange = null;
 let editing = false, draft = [], dragged = null, editSnapshot = '';
 const backToTop = $('back-to-top');
 function updateBackToTop() { backToTop.hidden = editing || window.scrollY < 400; }
@@ -30,6 +31,7 @@ function render({ progressive = false } = {}) {
   $('configured').innerHTML = `${Object.values(levels).filter(entry => pathOf(entry)).length} <em>/ 1500</em>`;
   const rows = [];
   for (let i = 1; i <= 1500; i++) {
+    if (levelRange && (i < levelRange.start || i > levelRange.end)) continue;
     const entry = editing ? draft[i-1] : (levels[i] || ''), path = pathOf(entry), m = meta(path);
     const hasActualId = String(entry?.actualLevelId ?? '').trim() !== '';
     if ((levelType === 'guide' && entry?.guide !== '是') ||
@@ -473,6 +475,8 @@ function setEditing(value) {
   editing=value; $('edit').hidden=true; $('edit-cancel').hidden=!value; $('edit-done').hidden=!value;
   updateBackToTop();
   $('level-search').hidden=value; $('swap-levels').hidden=!value;
+  $('level-range-toggle').hidden=value;
+  if (value) setLevelRangeOpen(false);
   if (!value) $('swap-dialog').close();
   $('level-search-input').disabled=value; $('level-search').querySelector('button').disabled=value;
   $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('difficulty').disabled=value; $('level-type').disabled=value; $('reset').disabled=value; $('open').disabled=value;
@@ -527,7 +531,7 @@ $('level-search-input').oninput = () => {
   $('level-search-input').setCustomValidity('');
   if (!$('level-search-input').value.trim() && levelSearch) { levelSearch=''; render(); }
 };
-$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); render(); };
+$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); clearLevelRange(); render(); };
 fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render({ progressive: true })}).catch(()=>{render({ progressive: true }); alert('无法读取关卡数据，请刷新页面或重新登录。')});
 
 let historyRecords=[];
@@ -643,6 +647,43 @@ $('gallery-unlock').onclick=()=>{
 };
 
 $('clean-mode').onclick=()=>{const active=$('grid').classList.toggle('clean-view');$('clean-mode').setAttribute('aria-pressed',String(active));$('clean-mode').textContent=active?'退出纯净模式':'纯净模式';};
+
+function clearLevelRange() {
+  levelRange = null;
+  $('level-range-form').reset();
+  $('level-range-status').textContent = '';
+  $('level-range-clear').hidden = true;
+}
+function setLevelRangeOpen(open) {
+  $('level-range-form').hidden = !open;
+  $('level-range-toggle').setAttribute('aria-expanded', String(open));
+  $('level-range-toggle').setAttribute('aria-pressed', String(open));
+  $('level-range-toggle').closest('.gallery').classList.toggle('range-open', open);
+  if (open) $('level-range-start').focus({ preventScroll: true });
+  else clearLevelRange();
+}
+$('level-range-toggle').onclick = () => {
+  if (editing) return;
+  const open = $('level-range-form').hidden, hadRange = !!levelRange;
+  setLevelRangeOpen(open);
+  if (!open && hadRange) render({ progressive: true });
+};
+$('level-range-form').onsubmit = event => {
+  event.preventDefault();
+  if (editing) return;
+  const first = $('level-range-start').value.trim(), last = $('level-range-end').value.trim();
+  const start = Number(first), end = Number(last);
+  if (!/^\d+$/.test(first) || !/^\d+$/.test(last) ||
+      !Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || end > 1500 || start > end) {
+    alert('请输入 1～1500 的整数关卡序号，起始关不能大于截止关。');
+    return;
+  }
+  levelRange = { start, end };
+  $('level-range-status').textContent = `当前选区：第 ${start}～${end} 关（包含首尾）`;
+  $('level-range-clear').hidden = false;
+  render({ progressive: true });
+};
+$('level-range-clear').onclick = () => { clearLevelRange(); render({ progressive: true }); };
 
 $('export-levels').onclick=()=>{$('export-dialog').showModal();};
 $('export-close').onclick=$('export-cancel').onclick=()=>$('export-dialog').close();

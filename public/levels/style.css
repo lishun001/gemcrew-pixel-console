@@ -149,6 +149,24 @@
 .level-search button:hover:not(:disabled) { color: var(--accent); }
 .level-search svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
 
+.gallery.range-open .gallery-head { margin-top: -12px; margin-bottom: 10px; }
+.gallery-view-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.level-range-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 15px;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--control-radius);
+}
+.level-page .level-range-field { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 400; }
+.level-range-field .info-input { width: 94px; min-height: 34px; }
+.level-range-form p { flex-basis: 100%; font-size: 12px; }
+.level-range-form output { color: var(--accent); font-size: 12px; }
+
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
