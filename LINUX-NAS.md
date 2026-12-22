@@ -10,6 +10,22 @@
 
 关卡图片通过服务读取 NAS 的 `GemCrew/pixel/`，竞品数据读取同一共享下的 `GemCrew/foodhunt/competitor-data.json`。现有记录里的 `/Volumes/ArtPuzzle/GemCrew/pixel/` 路径可以直接读取。关卡数据写入本地 `level-data/`，既有数据在启动时、有变更的保存前备份为 `level-data/数据备份/` 中的 ZIP。恢复时先停止服务，再从同一备份恢复关卡文件及历史记录。配置了 `LEVEL_DATA_DIR` 的手动启动使用该目录保存相同文件。请让一个服务实例负责同一份可编辑数据。
 
+### Colony Flow 关卡汇总
+
+竞品关卡页面的“项目选择”支持 Food Hunt 和 Colony Flow。Food Hunt 继续读取 `GemCrew/foodhunt/competitor-data.json`；Colony Flow 读取同一 NAS 共享下的 **`GemCrew/colonyflow/colonyflow.html`**。例如当前挂载点为 `/Volumes/ArtPuzzle` 时，完整位置为 `/Volumes/ArtPuzzle/GemCrew/colonyflow/colonyflow.html`。将汇总 HTML 原文件复制到这个位置即可，不需要拆出 JSON 或图片。文件可离线打开，服务只提取其中的压缩 JSON，不执行 HTML 中的脚本。
+
+可从 LevelAtlas 的 Colony Flow 离线图鉴重新生成汇总文件：
+
+```bash
+node scripts/export-colony-catalog.mjs /path/to/LevelAtlas/index.html /path/to/LevelAtlas/colonyflow.html
+```
+
+本次源数据共 2700 关，包含 3332793 个有效色块。导出时逐关核对尺寸、方块数、颜色数、像素范围和重复像素，并将 Colony 的列优先编号转为控制台使用的行优先编号；原配置颜色保持不变。汇总包含难度、机制和箱子数量摘要，原始完整玩法配置仍保留在 LevelAtlas 的 `index.html`。
+
+两个项目的 1v1 共用 GEMCREW 关卡序列和图片，确认状态分别保存。原 Food Hunt 的 `compareReview` 保持兼容；Colony Flow 的确认保存在关卡记录的可选字段 `competitorReviews.colonyflow` 中，沿用现有版本检查、操作历史和备份，无需迁移旧记录。应用修改图和新建关卡仍会修改共用的 GEMCREW 关卡图片。
+
+上传前如已有旧版 `colonyflow.html`，先另存副本，再用临时文件上传完成后替换；需要恢复数据源时换回旧文件。页面切换项目会重新校验文件版本，源文件尚未上传或版本变化时会显示错误提示。
+
 ## 用脚本部署
 
 在已安装 Node.js 的 Linux 服务器上进入项目目录，运行以下命令。

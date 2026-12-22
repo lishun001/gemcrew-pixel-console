@@ -11,6 +11,9 @@
 .level-heading { justify-content: space-between; margin-bottom: 27px; }
 .level-actions { gap: 8px; }
 .level-page .level-subtitle { margin-top: 8px; }
+.competitor-project-choice { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.level-page .competitor-project-choice label { margin: 0; }
+.level-page .competitor-project-choice select { width: 180px; max-width: 100%; }
 .summary, .gallery-count {
   padding: 4px 8px;
   color: var(--secondary);

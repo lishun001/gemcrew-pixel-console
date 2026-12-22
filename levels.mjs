@@ -73,7 +73,10 @@ export function createLevelConsole({
   const pendingFile = path.join(dataDirectory, 'pending-save.json');
   const artRequestsFile = path.join(dataDirectory, 'art-requests.json');
   const imageRoot = path.join(nasMountPoint, 'GemCrew', 'pixel');
-  const catalogPath = path.join('GemCrew', 'foodhunt', 'competitor-data.json');
+  const catalogPaths = {
+    foodhunt: path.join('GemCrew', 'foodhunt', 'competitor-data.json'),
+    colonyflow: path.join('GemCrew', 'colonyflow', 'colonyflow.html'),
+  };
   const getCompetitorCatalog = createCompetitorCatalog();
   let dataQueue = Promise.resolve();
 
@@ -359,13 +362,25 @@ export function createLevelConsole({
     if (history.at(-1)?.name !== name) history.push({ name, time: new Date().toISOString() });
     entry.path = source;
     entry.imageHistory = history;
-    entry.compareReview = { ...entry.compareReview, status: 'confirmed', note: input.note, modifiedPath: input.modifiedPath.trim() };
+    setCompetitorReview(entry, input.project, { ...competitorReview(entry, input.project), status: 'confirmed', note: input.note, modifiedPath: input.modifiedPath.trim() });
     data[input.id] = entry;
     await saveLevels(request, data);
     return data;
   }
 
-  async function competitorSource() {
+  function competitorProject(value = 'foodhunt') {
+    if (!Object.hasOwn(catalogPaths, value)) throw httpError(400, '竞品项目无效。');
+    return value;
+  }
+  function competitorReview(entry, project) {
+    return competitorProject(project) === 'foodhunt' ? entry.compareReview : entry.competitorReviews?.colonyflow;
+  }
+  function setCompetitorReview(entry, project, review) {
+    if (competitorProject(project) === 'foodhunt') entry.compareReview = review;
+    else entry.competitorReviews = { ...entry.competitorReviews, colonyflow: review };
+  }
+  async function competitorSource(project = 'foodhunt') {
+    const catalogPath = catalogPaths[competitorProject(project)];
     const mount = await realpath(nasMountPoint);
     const source = await realpath(path.join(nasMountPoint, catalogPath));
     if (source !== path.join(mount, catalogPath)) throw new Error('竞品文件路径无效。');
@@ -373,11 +388,13 @@ export function createLevelConsole({
   }
 
   async function serveCompetitorData(response, url) {
-    if (url.pathname === '/levels/api/competitor-data') {
+    const project = competitorProject(url.searchParams.get('project') ?? 'foodhunt');
+    const unavailable = `无法读取 ${project === 'foodhunt' ? 'Food Hunt' : 'Colony Flow'} 数据，请检查 NAS 上的 ${catalogPaths[project]}。`;
+    if (url.pathname === '/levels/api/competitor-data' && project === 'foodhunt') {
       try {
         return await streamFile(response, await competitorSource(), 'application/json; charset=utf-8');
       } catch {
-        throw httpError(503, '无法读取 NAS 上的竞品关卡数据。');
+        throw httpError(503, unavailable);
       }
     }
 
@@ -389,9 +406,14 @@ export function createLevelConsole({
 
     let catalog;
     try {
-      catalog = await getCompetitorCatalog(await competitorSource());
+      catalog = await getCompetitorCatalog(await competitorSource(project));
     } catch {
-      throw httpError(503, '无法读取 NAS 上的竞品关卡数据。');
+      throw httpError(503, unavailable);
+    }
+    if (url.pathname === '/levels/api/competitor-data') {
+      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      return response.end(`{"palette":${JSON.stringify(catalog.summary.palette)},"levels":[${catalog.summary.levels.map(level =>
+        JSON.stringify(level).slice(0, -1) + ',"pixels":' + catalog.previews.get(level.id) + '}').join(',')}]}`);
     }
     if (!isPreview) return sendJson(response, 200, catalog.summary);
     if (url.searchParams.get('revision') !== catalog.summary.revision) {
@@ -490,6 +512,7 @@ export function createLevelConsole({
           Number(input.sourceId) > 1500)) {
         throw httpError(400, '原关卡 ID 无效。');
       }
+      competitorProject(input.project);
       const data = await useData(async () => {
         const current = JSON.parse((await readOptional(levelsFile)) ?? '{}');
         const previous = current[input.id];
@@ -507,7 +530,7 @@ export function createLevelConsole({
         current[input.id] = { ...(previous && typeof previous === 'object' ? previous : {}), path: source };
         if (input.sourceId !== undefined) {
           const entry = typeof original === 'string' ? { path: original } : { ...original };
-          entry.compareReview = { ...entry.compareReview, status: 'confirmed', modifiedPath: '' };
+          setCompetitorReview(entry, input.project, { ...competitorReview(entry, input.project), status: 'confirmed', modifiedPath: '' });
           current[input.sourceId] = entry;
         }
         await saveLevels(request, current);
@@ -529,6 +552,7 @@ export function createLevelConsole({
           typeof input.modifiedPath !== 'string' || !input.modifiedPath.trim() || typeof input.note !== 'string') {
         throw httpError(400, '请选择关卡并填写修改后的图片路径（名称）。');
       }
+      competitorProject(input.project);
       const data = await useData(() => applyModifiedImage(request, input));
       response.setHeader('ETag', '"' + hash(JSON.stringify(data)) + '"');
       return sendJson(response, 200, data);
