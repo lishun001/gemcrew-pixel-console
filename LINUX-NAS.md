@@ -24,6 +24,8 @@ node scripts/export-colony-catalog.mjs /path/to/LevelAtlas/index.html /path/to/L
 
 两个项目的 1v1 共用 GEMCREW 关卡序列和图片，确认状态分别保存。原 Food Hunt 的 `compareReview` 保持兼容；Colony Flow 的确认保存在关卡记录的可选字段 `competitorReviews.colonyflow` 中，沿用现有版本检查、操作历史和备份，无需迁移旧记录。应用修改图和新建关卡仍会修改共用的 GEMCREW 关卡图片。
 
+1v1 中的“加入美术需求”只保存竞品图片来源，按加入顺序追加到 `art-requests.json`，不复制 GEMCREW 关卡配置或制作图。竞品来源的 `image.project` 区分 `foodhunt` / `colonyflow`，旧记录未填写时按 Food Hunt 读取；`importSource: "competitor-compare"` 标记从 1v1 加入的需求。相同项目和竞品关号只加入一次，已加入时按钮按界面约定显示“已制作”（表示已加入需求）。保存沿用 ETag 检查、写入队列、保存前备份和原子替换，旧记录无需迁移，恢复时可从备份还原 `art-requests.json`。
+
 上传前如已有旧版 `colonyflow.html`，先另存副本，再用临时文件上传完成后替换；需要恢复数据源时换回旧文件。页面切换项目会重新校验文件版本，源文件尚未上传或版本变化时会显示错误提示。
 
 ## 用脚本部署

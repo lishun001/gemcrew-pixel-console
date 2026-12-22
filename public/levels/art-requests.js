@@ -1,7 +1,9 @@
 import { checkGuideInversions } from './guide-inversions.js?v=guide-types1';
 
 const $ = id => document.getElementById(id);
-let artRequests = [], artRequestRevision = null, levelsRevision = null, competitorSummary, currentLevels = {};
+let artRequests = [], artRequestRevision = null, levelsRevision = null, currentLevels = {};
+const competitorSummaries = new Map();
+const competitorNames = { foodhunt: 'Food Hunt', colonyflow: 'Colony Flow' };
 let productionTarget = null, productionBusy = false;
 
 function imageInfo(path) {
@@ -115,7 +117,8 @@ function makeSide(label, path, levelId, source = null) {
     const canvas = document.createElement('canvas');
     canvas.className = 'art-request-competitor-canvas';
     canvas.dataset.levelId = source.levelId;
-    canvas.setAttribute('aria-label', `竞品第 ${source.levelId} 关美术参考图`);
+    canvas.dataset.project = source.project ?? 'foodhunt';
+    canvas.setAttribute('aria-label', `${competitorNames[canvas.dataset.project]} 第 ${source.levelId} 关美术参考图`);
     imageWrap.append(canvas);
   } else if (path) {
     const image = document.createElement('img');
@@ -207,13 +210,14 @@ function makeProductionSide(target, path, production, levelId) {
 function makeManualRequest(request, inactive = false) {
   const levelId = request.origin?.type === 'inversion' ? request.origin.levelId : null;
   const card = makePair(levelId, request.description);
+  if (request.importSource === 'competitor-compare') card.querySelector('.compare-heading > span').textContent = '美术需求';
   const source = request.image;
   const columns = document.createElement('div');
   columns.className = 'compare-columns';
   columns.append(makeSide('美术参考图', source.type === 'nas' ? source.path : '', null, source),
     makeProductionSide({ requestId: request.id }, request.production?.imagePath || '', request.production, levelId));
   card.insertBefore(columns, card.querySelector('.art-request-description'));
-  if (!levelId) {
+  if (!levelId && request.importSource !== 'competitor-compare') {
     const note = document.createElement('p');
     note.className = 'art-request-data-warning';
     note.textContent = '此需求未关联 GEMCREW 关卡；制作图和状态保存在此需求中。';
@@ -243,30 +247,30 @@ function makeAddCard() {
   return button;
 }
 
-async function getCompetitorSummary() {
-  if (!competitorSummary) {
-    const response = await fetch('/levels/api/competitor-data/summary', { cache: 'no-store' });
+async function getCompetitorSummary(project = 'foodhunt') {
+  if (!competitorSummaries.has(project)) {
+    const response = await fetch('/levels/api/competitor-data/summary?' + new URLSearchParams({ project }), { cache: 'no-store' });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '无法读取竞品关卡。');
     if (!Array.isArray(data.levels) || !data.palette || !data.revision) throw new Error('竞品关卡摘要格式异常。');
-    competitorSummary = data;
+    competitorSummaries.set(project, data);
   }
-  return competitorSummary;
+  return competitorSummaries.get(project);
 }
 
-function drawCompetitorCanvas(canvas, level, pixels) {
+function drawCompetitorCanvas(canvas, level, pixels, summary) {
   canvas.width = level.width;
   canvas.height = level.height;
   const context = canvas.getContext('2d');
   for (const [pixel, color] of pixels) {
-    context.fillStyle = competitorSummary.palette[color] || '#777';
+    context.fillStyle = summary.palette[color] || '#777';
     context.fillRect(pixel % level.width, level.height - 1 - Math.floor(pixel / level.width), 1, 1);
   }
 }
 
-async function loadCompetitorCanvases(canvases) {
+async function loadCompetitorCanvases(canvases, project = 'foodhunt') {
   if (!canvases.length) return;
-  const summary = await getCompetitorSummary();
+  const summary = await getCompetitorSummary(project);
   const byId = new Map(summary.levels.map(level => [Number(level.id), level]));
   for (const canvas of canvases) {
     const side = canvas.closest('.compare-side'), level = byId.get(Number(canvas.dataset.levelId));
@@ -279,7 +283,7 @@ async function loadCompetitorCanvases(canvases) {
   }
   for (let start = 0; start < canvases.length; start += 64) {
     const batch = canvases.slice(start, start + 64);
-    const params = new URLSearchParams({ revision: summary.revision });
+    const params = new URLSearchParams({ revision: summary.revision, project });
     for (const canvas of batch) params.append('id', canvas.dataset.levelId);
     const response = await fetch('/levels/api/competitor-data/previews?' + params);
     const data = await response.json();
@@ -290,7 +294,7 @@ async function loadCompetitorCanvases(canvases) {
       const level = byId.get(id);
       const pixels = previews.get(id);
       if (!canvas.isConnected) continue;
-      if (level && pixels) drawCompetitorCanvas(canvas, level, pixels);
+      if (level && pixels) drawCompetitorCanvas(canvas, level, pixels, summary);
       else {
         canvas.hidden = true;
         const message = document.createElement('span');
@@ -339,13 +343,19 @@ function render(levels, demands) {
   previewObserver = new IntersectionObserver(entries => {
     const canvases = entries.filter(entry => entry.isIntersecting).map(entry => entry.target);
     for (const canvas of canvases) previewObserver.unobserve(canvas);
-    loadCompetitorCanvases(canvases).catch(error => {
-      for (const canvas of canvases) {
+    const groups = new Map();
+    for (const canvas of canvases) {
+      const project = canvas.dataset.project;
+      if (!groups.has(project)) groups.set(project, []);
+      groups.get(project).push(canvas);
+    }
+    for (const [project, group] of groups) loadCompetitorCanvases(group, project).catch(error => {
+      for (const canvas of group) {
         if (!canvas.isConnected) continue;
         const side = canvas.closest('.compare-side');
         placeholder(canvas.parentElement, '竞品图片无法读取');
         canvas.remove();
-        if (side && !competitorSummary) updateDetails(side.querySelector('.compare-details'), {});
+        if (side && !competitorSummaries.has(project)) updateDetails(side.querySelector('.compare-details'), {});
       }
       $('art-request-error').textContent = error.message || '无法读取竞品图片和关卡信息。';
       $('art-request-error').hidden = false;
@@ -401,7 +411,7 @@ async function updateCompetitorSelection() {
     if (!response.ok) throw new Error(data.error || '无法读取竞品图片。');
     const canvas = document.createElement('canvas');
     canvas.className = 'art-request-preview-canvas';
-    drawCompetitorCanvas(canvas, level, data[0][1]);
+    drawCompetitorCanvas(canvas, level, data[0][1], summary);
     preview.replaceChildren(canvas);
   } catch (error) {
     status.textContent = error.message || '无法读取竞品图片。';

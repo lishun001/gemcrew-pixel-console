@@ -271,14 +271,20 @@ export function createLevelConsole({
     } else if (input.sourceType === 'competitor') {
       const id = Number(input.competitorLevelId);
       if (!Number.isSafeInteger(id) || id < 1) throw httpError(400, '请选择有效的竞品关卡。');
+      const project = competitorProject(input.project);
+      if (previous.some(item => item.image?.type === 'competitor' &&
+          (item.image.project ?? 'foodhunt') === project && Number(item.image.levelId) === id)) return previous;
       let catalog;
       try {
-        catalog = await getCompetitorCatalog(await competitorSource());
+        catalog = await getCompetitorCatalog(await competitorSource(project));
       } catch {
         throw httpError(503, '无法读取竞品关卡，请确认 NAS 连接后重试。');
       }
       if (!catalog.previews.has(id)) throw httpError(404, '找不到该竞品关卡。');
-      image = { type: 'competitor', levelId: id };
+      if (input.competitorRevision !== undefined && input.competitorRevision !== catalog.summary.revision) {
+        throw httpError(409, '竞品数据已更新，请刷新并确认图片后重新加入。');
+      }
+      image = { type: 'competitor', project, levelId: id };
     } else {
       throw httpError(400, '请选择美术参考图来源。');
     }
@@ -288,6 +294,7 @@ export function createLevelConsole({
       description: typeof input.description === 'string' ? input.description.trim() : '',
       createdAt: new Date().toISOString(),
     };
+    if (input.fromCompare === true && image.type === 'competitor') item.importSource = 'competitor-compare';
     await backup('before-art-request');
     const next = [...previous, item];
     await writeAtomic(artRequestsFile, JSON.stringify(next, null, 2) + '\n');
@@ -450,6 +457,7 @@ export function createLevelConsole({
       }
       if (!input || typeof input !== 'object' || Array.isArray(input) ||
           !['nas', 'competitor'].includes(input.sourceType) ||
+          (input.fromCompare !== undefined && typeof input.fromCompare !== 'boolean') ||
           typeof input.description !== 'string' || Array.from(input.description).length > 2000) {
         throw httpError(400, '请填写有效的美术需求图片和描述。');
       }
