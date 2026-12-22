@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>GemCrew · 美术需求</title>
   <link rel="stylesheet" href="/console.css">
-  <link rel="stylesheet" href="style.css?v=20261221-art-add1">
-  <script type="module" src="art-requests.js?v=20261221-art-add1"></script>
+  <link rel="stylesheet" href="style.css?v=art-pairs1">
+  <script type="module" src="art-requests.js?v=art-pairs1"></script>
 </head>
 <body class="level-page">
   <!-- console-nav -->
@@ -18,9 +18,9 @@
       <div class="gallery-head">
         <h2>美术需求 <span class="gallery-count" id="art-request-count">正在读取</span></h2>
       </div>
-      <p class="form-help">机制需求左侧为对应引导关的美术参考，右侧为提前出现该机制的 GEMCREW 关卡。</p>
+      <p class="form-help">左侧为美术参考图，右侧为已确认或已修改的制作图；尚未完成时显示“图片暂未制作”。手动添加的需求如未关联关卡，会单独提示。</p>
       <p id="art-request-error" class="scan-warning" role="status" hidden></p>
-      <div id="art-request-grid" class="grid compare-grid"></div>
+      <div id="art-request-grid" class="grid compare-grid compare-show-details"></div>
     </section>
   </main>
   <dialog id="art-request-dialog" aria-labelledby="art-request-dialog-title">
