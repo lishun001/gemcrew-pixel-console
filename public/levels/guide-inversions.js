@@ -1,4 +1,4 @@
-export const mechanisms = Object.freeze(['盒子问号贴纸','问号方块（棋盘）','钥匙和锁','饼干覆盖','木板覆盖+锤子','大型目标','管道','方块喷射','冰冻盒子','盒子开关','交换盒子','钳夹','诅咒盒子','合并器','蜘蛛','绑定']);
+export const mechanisms = Object.freeze(['盒子问号贴纸','问号方块（棋盘）','钥匙和锁','饼干覆盖','木板覆盖+锤子','大型目标','管道','方块喷射','冰冻盒子','盒子开关','交换盒子','钳夹','诅咒盒子','合并器','蜘蛛','绑定','自动盒子','合并盒子']);
 export const guideProps = Object.freeze(['加槽','弹簧','炸弹','磁铁']);
 export const guideTypes = Object.freeze([...mechanisms, ...guideProps]);
 

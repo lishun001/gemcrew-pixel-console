@@ -1,5 +1,5 @@
 import { renderCards } from './render-cards.js';
-import { checkGuideInversions, mechanisms, guideProps } from './guide-inversions.js?v=guide-types1';
+import { checkGuideInversions, mechanisms, guideProps } from './guide-inversions.js?v=guide-boxes1';
 
 const $ = id => document.getElementById(id);
 let levels = {};

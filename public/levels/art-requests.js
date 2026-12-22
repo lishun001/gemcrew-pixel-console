@@ -1,4 +1,4 @@
-import { checkGuideInversions } from './guide-inversions.js?v=guide-types1';
+import { checkGuideInversions } from './guide-inversions.js?v=guide-boxes1';
 
 const $ = id => document.getElementById(id);
 let artRequests = [], artRequestRevision = null, levelsRevision = null, currentLevels = {};
