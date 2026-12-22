@@ -1,9 +1,13 @@
 import { checkGuideInversions } from './guide-inversions.js?v=guide-types1';
 
 const $ = id => document.getElementById(id);
-let artRequests = [], artRequestRevision = null, competitorSummary, currentLevels = {};
+let artRequests = [], artRequestRevision = null, levelsRevision = null, competitorSummary, currentLevels = {};
+let productionTarget = null, productionBusy = false;
 
 function imageInfo(path) {
+  if (/^https?:\/\//i.test(path)) {
+    try { path = decodeURIComponent(new URL(path).pathname); } catch { return {}; }
+  }
   const parts = (path.split(/[\\/]/).pop() || '').replace(/\.[^.]+$/, '').split('_');
   const number = index => {
     const value = Number(parts[index]);
@@ -77,6 +81,13 @@ function readReferenceInfo(image, info, path) {
 }
 
 async function setImageSource(image, path) {
+  if (/^https?:\/\//i.test(path)) {
+    const link = new URL(path);
+    if (link.username || link.password) throw new Error('图片链接无效');
+    image.referrerPolicy = 'no-referrer';
+    image.src = link.href;
+    return;
+  }
   if (path.startsWith('/')) {
     image.src = '/levels/api/image?path=' + encodeURIComponent(path);
     return;
@@ -159,18 +170,60 @@ function makePair(levelId, description) {
   return pair;
 }
 
-function makeManualRequest(request) {
-  const card = makePair(null, request.description);
+function makeProductionSide(target, path, production, levelId) {
+  target = { ...target, revision: artRequestRevision, levelsRevision };
+  const side = makeSide('美术制作图', path, levelId);
+  const wrap = side.querySelector('.image-wrap');
+  const name = levelId ? `第 ${levelId} 关` : '此需求';
+  const open = () => openProductionDialog(target, path, production, name);
+  wrap.classList.add('art-production-target');
+  wrap.setAttribute('role', 'button');
+  wrap.tabIndex = 0;
+  wrap.setAttribute('aria-label', `${path ? '更换' : '添加'}${name}美术制作图`);
+  wrap.onclick = open;
+  wrap.onkeydown = event => {
+    if (event.target === wrap && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); }
+  };
+  if (path) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'compare-review-button art-production-review ' + (production?.status === 'revision' ? 'revision' : 'confirmed');
+    button.textContent = '✓';
+    button.setAttribute('aria-label', `${levelId ? `${name}需求` : '此需求'}状态：${production?.status === 'revision' ? '待修改' : '已完成'}`);
+    button.title = button.getAttribute('aria-label');
+    // Keep the image action and review action as sibling buttons for keyboard access.
+    button.onclick = event => { event.stopPropagation(); open(); };
+    wrap.after(button);
+  }
+  if (production?.status === 'revision' && production.note) {
+    const note = document.createElement('p');
+    note.className = 'art-production-note';
+    note.textContent = `待修改：${production.note}`;
+    side.append(note);
+  }
+  return side;
+}
+
+function makeManualRequest(request, inactive = false) {
+  const levelId = request.origin?.type === 'inversion' ? request.origin.levelId : null;
+  const card = makePair(levelId, request.description);
   const source = request.image;
   const columns = document.createElement('div');
   columns.className = 'compare-columns';
   columns.append(makeSide('美术参考图', source.type === 'nas' ? source.path : '', null, source),
-    makeSide('美术制作图', '', null));
+    makeProductionSide({ requestId: request.id }, request.production?.imagePath || '', request.production, levelId));
   card.insertBefore(columns, card.querySelector('.art-request-description'));
-  const note = document.createElement('p');
-  note.className = 'art-request-data-warning';
-  note.textContent = '此需求未记录对应 GEMCREW 关卡和制作图，暂时无法关联。';
-  card.append(note);
+  if (!levelId) {
+    const note = document.createElement('p');
+    note.className = 'art-request-data-warning';
+    note.textContent = '此需求未关联 GEMCREW 关卡；制作图和状态保存在此需求中。';
+    card.append(note);
+  } else if (inactive) {
+    const note = document.createElement('p');
+    note.className = 'art-request-data-warning';
+    note.textContent = '原倒挂记录已变化；此处保留原需求的参考图、制作图和提交历史。';
+    card.append(note);
+  }
   return card;
 }
 
@@ -250,25 +303,39 @@ async function loadCompetitorCanvases(canvases) {
 }
 
 let previewObserver;
+function originKey(origin) {
+  return JSON.stringify([origin.type, origin.levelId, origin.guideId, origin.mechanism, origin.levelPath, origin.referencePath]);
+}
 function render(levels, demands) {
   previewObserver?.disconnect();
   const grid = $('art-request-grid');
   const fragment = document.createDocumentFragment();
+  const displayed = new Set();
+  const savedByOrigin = new Map(artRequests.filter(request => request.origin).map(request => [originKey(request.origin), request]));
   for (const demand of demands) {
     const entry = levels[demand.id];
     const guideEntry = levels[demand.guideId];
     const guidePath = typeof guideEntry === 'string' ? guideEntry : guideEntry?.path || '';
+    const origin = { type: 'inversion', levelId: demand.id, guideId: demand.guideId, mechanism: demand.mechanism,
+      levelPath: typeof entry === 'string' ? entry : entry?.path || '', referencePath: guidePath };
+    const saved = savedByOrigin.get(originKey(origin));
+    if (saved) {
+      displayed.add(saved.id);
+      fragment.append(makeManualRequest(saved));
+      continue;
+    }
     const pair = makePair(demand.id, `${demand.mechanism} · 美术参考：第 ${demand.guideId} 关`);
     const columns = document.createElement('div');
     columns.className = 'compare-columns';
-    columns.append(makeSide('美术参考图', guidePath, demand.guideId), makeSide('美术制作图', madeImagePath(entry), demand.id));
+    columns.append(makeSide('美术参考图', guidePath, demand.guideId),
+      makeProductionSide({ origin }, madeImagePath(entry), null, demand.id));
     pair.insertBefore(columns, pair.querySelector('.art-request-description'));
     fragment.append(pair);
   }
-  for (const request of artRequests) fragment.append(makeManualRequest(request));
+  for (const request of artRequests) if (!displayed.has(request.id)) fragment.append(makeManualRequest(request, request.origin?.type === 'inversion'));
   fragment.append(makeAddCard());
   grid.replaceChildren(fragment);
-  $('art-request-count').textContent = `${demands.length + artRequests.length} 项`;
+  $('art-request-count').textContent = `${demands.length + artRequests.length - displayed.size} 项`;
   previewObserver = new IntersectionObserver(entries => {
     const canvases = entries.filter(entry => entry.isIntersecting).map(entry => entry.target);
     for (const canvas of canvases) previewObserver.unobserve(canvas);
@@ -353,6 +420,7 @@ async function openAddDialog() {
     if (!response.ok) throw new Error('无法读取美术需求，请检查服务连接或重新登录。');
     artRequests = await response.json();
     artRequestRevision = response.headers.get('ETag');
+    render(currentLevels, checkGuideInversions(currentLevels).inversions);
     updateSourceFields();
     $('art-request-dialog').showModal();
   } catch (error) {
@@ -398,6 +466,77 @@ $('art-request-form').onsubmit = async event => {
   }
 };
 
+function openProductionDialog(target, path, production, name) {
+  if (productionBusy) return;
+  productionTarget = target;
+  $('art-production-title').textContent = `${name} · 制作图与需求状态`;
+  $('art-production-path').value = path;
+  $('art-production-note').value = '';
+  $('art-production-current').textContent = path ? `当前状态：${production?.status === 'revision' ? '待修改' : '已完成'}` : '当前状态：尚未提交制作图';
+  document.querySelectorAll('input[name="art-production-status"]').forEach(input => {
+    input.checked = input.value === (production?.status === 'revision' ? 'revision' : 'confirmed');
+  });
+  $('art-production-message').textContent = '';
+  $('art-production-refresh').hidden = true;
+  const list = $('art-production-history-list');
+  list.replaceChildren();
+  for (const record of [...(production?.history || [])].reverse()) {
+    const item = document.createElement('li');
+    const time = document.createElement('strong');
+    time.textContent = `${new Date(record.time).toLocaleString()} · ${record.status === 'revision' ? '待修改' : '已完成'}`;
+    const image = document.createElement('div');
+    image.textContent = `制作图：${record.imagePath}`;
+    const note = document.createElement('div');
+    note.textContent = `评论：${record.note || '未填写'}`;
+    item.append(time, image, note);
+    list.append(item);
+  }
+  $('art-production-history-empty').hidden = list.children.length > 0;
+  $('art-production-history').open = true;
+  $('art-production-dialog').showModal();
+}
+
+$('art-production-close').onclick = $('art-production-cancel').onclick = () => {
+  if (!productionBusy) $('art-production-dialog').close();
+};
+$('art-production-dialog').oncancel = event => { if (productionBusy) event.preventDefault(); };
+$('art-production-refresh').onclick = () => { $('art-production-dialog').close(); load(); };
+$('art-production-form').onsubmit = async event => {
+  event.preventDefault();
+  if (productionBusy || !productionTarget) return;
+  const target = productionTarget;
+  const body = {
+    requestId: target.requestId, origin: target.origin,
+    imagePath: $('art-production-path').value.trim(),
+    status: document.querySelector('input[name="art-production-status"]:checked')?.value,
+    note: $('art-production-note').value.trim(),
+  };
+  if (!body.imagePath) { $('art-production-message').textContent = '请填写制作图链接或 NAS 图片路径。'; return; }
+  productionBusy = true;
+  const controls = [...$('art-production-form').elements];
+  for (const control of controls) control.disabled = true;
+  $('art-production-message').textContent = '正在保存制作图、状态和历史记录…';
+  try {
+    const response = await fetch('/levels/api/art-requests/production', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': target.revision || '', 'X-Levels-If-Match': target.levelsRevision || '' },
+      body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (response.status === 409) $('art-production-refresh').hidden = false;
+    if (!response.ok) throw new Error(data.error || '保存失败，请重试。');
+    artRequests = data;
+    artRequestRevision = response.headers.get('ETag');
+    $('art-production-dialog').close();
+    render(currentLevels, checkGuideInversions(currentLevels).inversions);
+  } catch (error) {
+    $('art-production-message').textContent = error.message || '保存失败，请检查服务连接后重试。';
+  } finally {
+    productionBusy = false;
+    for (const control of controls) control.disabled = false;
+  }
+};
+
 async function load() {
   try {
     const [levelsResponse, requestsResponse] = await Promise.all([
@@ -407,6 +546,7 @@ async function load() {
     if (!levelsResponse.ok || !requestsResponse.ok) throw new Error('无法读取美术需求，请检查服务连接或重新登录。');
     const [levels, requests] = await Promise.all([levelsResponse.json(), requestsResponse.json()]);
     currentLevels = levels;
+    levelsRevision = levelsResponse.headers.get('ETag');
     artRequests = requests;
     artRequestRevision = requestsResponse.headers.get('ETag');
     const { inversions } = checkGuideInversions(levels);

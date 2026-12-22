@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { createCompetitorCatalog } from './competitor-catalog.mjs';
 import { httpError, readBody } from './http.mjs';
+import { checkGuideInversions } from './public/levels/guide-inversions.js';
 
 const runCommand = promisify(execFile);
 const legacyImageRoot = '/Volumes/ArtPuzzle/GemCrew/pixel';
@@ -290,6 +291,59 @@ export function createLevelConsole({
     return next;
   }
 
+  async function saveArtProduction(request, input) {
+    const items = await readArtRequests();
+    if (request.headers['if-match'] !== '"' + hash(JSON.stringify(items)) + '"') {
+      throw httpError(409, '美术需求已在其他页面更新，请刷新并确认后重试。');
+    }
+    let item = items.find(item => item.id === input.requestId);
+    if (!item) {
+      if (input.requestId) throw httpError(404, '这条美术需求已不存在，请刷新页面。');
+      const levels = JSON.parse((await readOptional(levelsFile)) ?? '{}');
+      if (request.headers['x-levels-if-match'] !== '"' + hash(JSON.stringify(levels)) + '"') {
+        throw httpError(409, '关卡序列已更新，请刷新并确认对应需求后重试。');
+      }
+      const origin = input.origin;
+      const demand = checkGuideInversions(levels).inversions.find(row =>
+        row.id === origin?.levelId && row.guideId === origin?.guideId && row.mechanism === origin?.mechanism);
+      if (!demand) throw httpError(409, '这条倒挂需求已变化，请刷新并确认后重试。');
+      const pathOf = entry => typeof entry === 'string' ? entry : entry?.path || '';
+      item = {
+        id: randomBytes(12).toString('hex'),
+        origin: { type: 'inversion', levelId: demand.id, guideId: demand.guideId, mechanism: demand.mechanism,
+          levelPath: pathOf(levels[demand.id]), referencePath: pathOf(levels[demand.guideId]) },
+        image: { type: 'nas', path: pathOf(levels[demand.guideId]) },
+        description: `${demand.mechanism} · 美术参考：第 ${demand.guideId} 关`,
+        createdAt: new Date().toISOString(),
+      };
+      if (items.some(existing => isDeepStrictEqual(existing.origin, item.origin))) {
+        throw httpError(409, '这条需求已有制作记录，请刷新后重试。');
+      }
+      items.push(item);
+    }
+    let imagePath = input.imagePath.trim();
+    if (/^https?:\/\//i.test(imagePath)) {
+      let link;
+      try { link = new URL(imagePath); } catch { throw httpError(400, '图片链接无效，请填写完整的 HTTP/HTTPS 图片直链。'); }
+      if (!['http:', 'https:'].includes(link.protocol) || link.username || link.password || /[\u0000-\u0020\u007f]/.test(imagePath)) {
+        throw httpError(400, '图片链接无效，请勿在链接中包含账号或密码。');
+      }
+      imagePath = link.href;
+    } else {
+      if (/^[a-z][a-z\d+.-]*:/i.test(imagePath) && !/^[a-z]:[\\/]/i.test(imagePath)) {
+        throw httpError(400, '请填写 HTTP/HTTPS 图片直链、NAS 图片路径或图片文件名。');
+      }
+      imagePath = await resolveArtRequestImage(path.isAbsolute(imagePath) ? imagePath : await findLibraryImage(imagePath));
+    }
+    const time = new Date().toISOString();
+    const record = { imagePath, status: input.status, note: input.note.trim(), time, ip: request.socket.remoteAddress };
+    item.production = { ...record, history: [...(Array.isArray(item.production?.history) ? item.production.history : []), record] };
+    await backup('before-art-production');
+    // Current state and its history are written together, so interrupted saves cannot split them.
+    await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n');
+    return items;
+  }
+
   async function applyModifiedImage(request, input) {
     const data = JSON.parse((await readOptional(levelsFile)) ?? '{}');
     if (request.headers['if-match'] !== '"' + hash(JSON.stringify(data)) + '"') {
@@ -380,6 +434,22 @@ export function createLevelConsole({
       const items = await useData(() => saveArtRequest(request, input));
       response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');
       return sendJson(response, 201, items);
+    }
+
+    if (route === '/levels/api/art-requests/production' && method === 'POST') {
+      let input;
+      try { input = JSON.parse(await readBody(request, 16384)); }
+      catch (error) { if (error.status) throw error; throw httpError(400, '制作图参数无效。'); }
+      if (!input || typeof input !== 'object' || Array.isArray(input) ||
+          (input.requestId !== undefined && (typeof input.requestId !== 'string' || !input.requestId)) ||
+          (!input.requestId && (!input.origin || typeof input.origin !== 'object')) ||
+          typeof input.imagePath !== 'string' || !input.imagePath.trim() || input.imagePath.length > 4000 ||
+          !['confirmed', 'revision'].includes(input.status) || typeof input.note !== 'string' || Array.from(input.note).length > 2000) {
+        throw httpError(400, '请填写制作图链接，选择已完成或待修改，评论最多 2000 字。');
+      }
+      const items = await useData(() => saveArtProduction(request, input));
+      response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');
+      return sendJson(response, 200, items);
     }
 
     if (route === '/levels/api/resolve-image' && method === 'POST') {

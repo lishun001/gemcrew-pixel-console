@@ -773,8 +773,9 @@ const server = createServer(async (request, response) => {
       const bytes = await readFile(path.join(publicFolder, file));
       const content = consoleTabs.has(route) ?
         bytes.toString('utf8').replace('<!-- console-nav -->', consoleNavigation(route)) : bytes;
+      const artImagePolicy = route === '/levels/art-requests.html' ? '; img-src \'self\' http: https:' : '';
       response.setHeader('Content-Security-Policy',
-        "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+        "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" + artImagePolicy);
       response.writeHead(200, { 'Content-Type': type });
       return response.end(content);
     }

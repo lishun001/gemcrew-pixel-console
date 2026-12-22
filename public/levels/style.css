@@ -435,6 +435,15 @@
 .art-request-competitor-preview { margin-top: 10px; max-width: 180px; aspect-ratio: 1; overflow: hidden; background: var(--inset); border: 1px solid var(--border); border-radius: var(--control-radius); }
 .art-request-preview-canvas { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
 #art-request-description { min-height: 100px; }
+.art-request-pair .compare-side { position: relative; }
+.art-production-target { cursor: pointer; }
+.art-production-target:hover, .art-production-target:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.art-production-review { position: absolute; top: 27px; right: 7px; z-index: 1; background: var(--surface); }
+.level-page .art-production-note { margin-top: 8px; color: var(--accent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.level-page #art-production-dialog { max-height: calc(100dvh - 28px); overflow-y: auto; }
+#art-production-history summary { cursor: pointer; font-weight: 600; }
+#art-production-history-list li { padding: 8px 0; border-bottom: 1px solid var(--border); white-space: pre-wrap; }
+#art-production-history-empty { margin-top: 8px; }
 .compare-details { display: none; min-height: 79px; }
 .compare-show-details .compare-details { display: block; }
 .compare-details > div { display: flex; justify-content: space-between; gap: 6px; padding: 3px 0; }
