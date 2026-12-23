@@ -307,6 +307,7 @@ export function createLevelConsole({
       throw httpError(409, '美术需求已在其他页面更新，请刷新并确认后重试。');
     }
     let item = items.find(item => item.id === input.requestId);
+    let currentImagePath = item?.production?.imagePath || '';
     if (!item) {
       if (input.requestId) throw httpError(404, '这条美术需求已不存在，请刷新页面。');
       const levels = JSON.parse((await readOptional(levelsFile)) ?? '{}');
@@ -318,6 +319,9 @@ export function createLevelConsole({
         row.id === origin?.levelId && row.guideId === origin?.guideId && row.mechanism === origin?.mechanism);
       if (!demand) throw httpError(409, '这条倒挂需求已变化，请刷新并确认后重试。');
       const pathOf = entry => typeof entry === 'string' ? entry : entry?.path || '';
+      const entry = levels[demand.id];
+      if (entry?.compareReview?.status === 'confirmed') currentImagePath = pathOf(entry);
+      if (entry?.compareReview?.status === 'modified') currentImagePath = entry.compareReview.modifiedPath?.trim() || '';
       item = {
         id: randomBytes(12).toString('hex'),
         origin: { type: 'inversion', levelId: demand.id, guideId: demand.guideId, mechanism: demand.mechanism,
@@ -331,8 +335,12 @@ export function createLevelConsole({
       }
       items.push(item);
     }
-    let imagePath = input.imagePath.trim();
-    if (/^https?:\/\//i.test(imagePath)) {
+    let imagePath = input.action === 'feedback' ? currentImagePath : input.imagePath.trim();
+    if (input.action === 'feedback') {
+      if (input.status === 'working' && (currentImagePath || (item.production?.status && item.production.status !== 'working'))) {
+        throw httpError(400, '请选择已完成或待修改。');
+      }
+    } else if (/^https?:\/\//i.test(imagePath)) {
       let link;
       try { link = new URL(imagePath); } catch { throw httpError(400, '图片链接无效，请填写完整的 HTTP/HTTPS 图片直链。'); }
       if (!['http:', 'https:'].includes(link.protocol) || link.username || link.password || /[\u0000-\u0020\u007f]/.test(imagePath)) {
@@ -346,7 +354,8 @@ export function createLevelConsole({
       imagePath = await resolveArtRequestImage(path.isAbsolute(imagePath) ? imagePath : await findLibraryImage(imagePath));
     }
     const time = new Date().toISOString();
-    const record = { imagePath, status: input.status, note: input.note.trim(), time, ip: request.socket.remoteAddress };
+    const record = { imagePath, status: input.action === 'submit' ? 'confirmed' : input.status,
+      note: input.action === 'submit' ? '' : input.note.trim(), time, ip: request.socket.remoteAddress };
     item.production = { ...record, history: [...(Array.isArray(item.production?.history) ? item.production.history : []), record] };
     await backup('before-art-production');
     // Current state and its history are written together, so interrupted saves cannot split them.
@@ -499,8 +508,11 @@ export function createLevelConsole({
       if (!input || typeof input !== 'object' || Array.isArray(input) ||
           (input.requestId !== undefined && (typeof input.requestId !== 'string' || !input.requestId)) ||
           (!input.requestId && (!input.origin || typeof input.origin !== 'object')) ||
-          typeof input.imagePath !== 'string' || !input.imagePath.trim() || input.imagePath.length > 4000 ||
-          !['confirmed', 'revision'].includes(input.status) || typeof input.note !== 'string' || Array.from(input.note).length > 2000) {
+          (input.action !== undefined && !['submit', 'feedback'].includes(input.action)) ||
+          typeof input.imagePath !== 'string' || (input.action !== 'feedback' && !input.imagePath.trim()) || input.imagePath.length > 4000 ||
+          !['confirmed', 'revision', 'working'].includes(input.status) ||
+          (input.status === 'working' && input.action !== 'feedback') ||
+          typeof input.note !== 'string' || Array.from(input.note).length > 2000) {
         throw httpError(400, '请填写制作图链接，选择已完成或待修改，评论最多 2000 字。');
       }
       const items = await useData(() => saveArtProduction(request, input));

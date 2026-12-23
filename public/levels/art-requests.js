@@ -174,12 +174,12 @@ function makePair(levelId, description) {
   return pair;
 }
 
-function makeProductionSide(target, path, production, levelId) {
+function makeProductionSide(target, path, levelId) {
   target = { ...target, revision: artRequestRevision, levelsRevision };
   const side = makeSide('美术制作图', path, levelId);
   const wrap = side.querySelector('.image-wrap');
   const name = levelId ? `第 ${levelId} 关` : '此需求';
-  const open = () => openProductionDialog(target, path, production, name);
+  const open = () => openProductionDialog({ ...target, revision: artRequestRevision }, path, name);
   wrap.classList.add('art-production-target');
   wrap.setAttribute('role', 'button');
   wrap.tabIndex = 0;
@@ -188,30 +188,12 @@ function makeProductionSide(target, path, production, levelId) {
   wrap.onkeydown = event => {
     if (event.target === wrap && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); }
   };
-  if (path) {
-    const button = document.createElement('button');
-    button.type = 'button';
-    button.className = 'compare-review-button art-production-review ' + (production?.status === 'revision' ? 'revision' : 'confirmed');
-    button.textContent = '✓';
-    button.setAttribute('aria-label', `${levelId ? `${name}需求` : '此需求'}状态：${production?.status === 'revision' ? '待修改' : '已完成'}`);
-    button.title = button.getAttribute('aria-label');
-    // Keep the image action and review action as sibling buttons for keyboard access.
-    button.onclick = event => { event.stopPropagation(); open(); };
-    wrap.after(button);
-  }
-  if (production?.status === 'revision' && production.note) {
-    const note = document.createElement('p');
-    note.className = 'art-production-note';
-    note.textContent = `待修改：${production.note}`;
-    side.append(note);
-  }
   return side;
 }
 
-function makeManualRequest(request, inactive = false) {
+function updateManualDetails(card, request, inactive = false) {
   const levelId = request.linkedLevelId !== undefined ? request.linkedLevelId :
     request.origin?.type === 'inversion' ? request.origin.levelId : null;
-  const card = makePair(levelId, request.description);
   const heading = card.querySelector('.compare-heading');
   const title = heading.querySelector('span');
   title.textContent = levelId || request.importSource === 'competitor-compare' ? '美术需求' : '关卡未关联';
@@ -226,18 +208,16 @@ function makeManualRequest(request, inactive = false) {
       openDetailsDialog(request.id);
     }
   };
+  heading.querySelector('.art-request-linked-level')?.remove();
   if (levelId) {
     const linkedLevel = document.createElement('span');
     linkedLevel.className = 'art-request-linked-level';
     linkedLevel.textContent = `第 ${levelId} 关`;
     heading.append(linkedLevel);
   }
-  const source = request.image;
-  const columns = document.createElement('div');
-  columns.className = 'compare-columns';
-  columns.append(makeSide('美术参考图', source.type === 'nas' ? source.path : '', null, source),
-    makeProductionSide({ requestId: request.id }, request.production?.imagePath || '', request.production, levelId));
-  card.insertBefore(columns, card.querySelector('.art-request-description'));
+  for (const child of [...card.children]) {
+    if (child.matches('.art-request-data-warning, .art-request-modification-note')) child.remove();
+  }
   if (!levelId && request.importSource !== 'competitor-compare') {
     const note = document.createElement('p');
     note.className = 'art-request-data-warning';
@@ -255,7 +235,78 @@ function makeManualRequest(request, inactive = false) {
     note.textContent = request.modificationNote;
     card.append(note);
   }
+  const side = card.querySelector('.compare-columns').lastElementChild;
+  const wrap = side.querySelector('.image-wrap');
+  const imagePath = request.production?.imagePath || '';
+  const name = levelId ? `第 ${levelId} 关` : '此需求';
+  const open = () => openProductionDialog({ requestId: request.id, revision: artRequestRevision, levelsRevision },
+    imagePath, name);
+  wrap.setAttribute('aria-label', `${imagePath ? '更换' : '添加'}${name}美术制作图`);
+  wrap.onclick = open;
+  wrap.onkeydown = event => {
+    if (event.target === wrap && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); open(); }
+  };
+  updateProductionFeedback(card, { requestId: request.id }, imagePath, request.production, levelId);
+}
+
+function updateProductionFeedback(card, target, imagePath, production, levelId) {
+  const heading = card.querySelector('.compare-heading');
+  heading.querySelector('.art-production-review')?.remove();
+  const status = production?.status || (imagePath ? 'confirmed' : 'working');
+  const name = levelId ? `第 ${levelId} 关` : '此需求';
+  const label = { confirmed: '已完成', revision: '待修改', working: '制作中' }[status];
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `compare-review-button art-production-review ${status}`;
+  button.textContent = { confirmed: '✓', revision: '改', working: '✎' }[status];
+  button.setAttribute('aria-label', `${name} · ${label}，查看需求反馈`);
+  button.title = button.getAttribute('aria-label');
+  button.onclick = () => openFeedbackDialog({ ...target, revision: artRequestRevision, levelsRevision }, imagePath, production, name);
+  heading.append(button);
+  const side = card.querySelector('.compare-columns').lastElementChild;
+  side.querySelector('.art-production-note')?.remove();
+  if (status === 'revision' && production?.note) {
+    const note = document.createElement('p');
+    note.className = 'art-production-note';
+    note.textContent = `待修改：${production.note}`;
+    side.append(note);
+  }
+}
+
+function makeManualRequest(request, inactive = false) {
+  const levelId = request.linkedLevelId !== undefined ? request.linkedLevelId :
+    request.origin?.type === 'inversion' ? request.origin.levelId : null;
+  const card = makePair(levelId, request.description);
+  card.dataset.requestId = request.id;
+  card.dataset.inactive = String(inactive);
+  const source = request.image;
+  const columns = document.createElement('div');
+  columns.className = 'compare-columns';
+  columns.append(makeSide('美术参考图', source.type === 'nas' ? source.path : '', null, source),
+    makeProductionSide({ requestId: request.id }, request.production?.imagePath || '', levelId));
+  card.insertBefore(columns, card.querySelector('.art-request-description'));
+  updateManualDetails(card, request, inactive);
   return card;
+}
+
+function sameRequestMedia(previous, next) {
+  const content = ({ linkedLevelId, modificationNote, production, ...rest }) =>
+    JSON.stringify({ ...rest, imagePath: production?.imagePath || '' });
+  return previous.length === next.length && previous.every((request, index) => content(request) === content(next[index]));
+}
+
+function updateRequests(items, revision) {
+  const updateInPlace = sameRequestMedia(artRequests, items);
+  artRequests = items;
+  artRequestRevision = revision;
+  if (updateInPlace) {
+    const requestsById = new Map(items.map(request => [request.id, request]));
+    for (const card of $('art-request-grid').querySelectorAll('[data-request-id]')) {
+      updateManualDetails(card, requestsById.get(card.dataset.requestId), card.dataset.inactive === 'true');
+    }
+  } else {
+    render(currentLevels, checkGuideInversions(currentLevels).inversions);
+  }
 }
 
 async function openDetailsDialog(requestId) {
@@ -309,9 +360,7 @@ $('art-details-form').onsubmit = async event => {
     });
     const items = await response.json();
     if (!response.ok) throw new Error(items.error || '保存失败，请重试。');
-    artRequests = items;
-    artRequestRevision = response.headers.get('ETag');
-    render(currentLevels, checkGuideInversions(currentLevels).inversions);
+    updateRequests(items, response.headers.get('ETag'));
     $('art-request-error').hidden = true;
     $('art-details-dialog').close();
   } catch (error) {
@@ -423,8 +472,9 @@ function render(levels, demands) {
     const columns = document.createElement('div');
     columns.className = 'compare-columns';
     columns.append(makeSide('美术参考图', guidePath, demand.guideId),
-      makeProductionSide({ origin }, madeImagePath(entry), null, demand.id));
+      makeProductionSide({ origin }, madeImagePath(entry), demand.id));
     pair.insertBefore(columns, pair.querySelector('.art-request-description'));
+    updateProductionFeedback(pair, { origin }, madeImagePath(entry), null, demand.id);
     fragment.append(pair);
   }
   for (const request of artRequests) if (!displayed.has(request.id)) fragment.append(makeManualRequest(request, request.origin?.type === 'inversion'));
@@ -567,76 +617,93 @@ $('art-request-form').onsubmit = async event => {
   }
 };
 
-function openProductionDialog(target, path, production, name) {
+function openProductionDialog(target, path, name) {
   if (productionBusy) return;
   productionTarget = target;
-  $('art-production-title').textContent = `${name} · 制作图与需求状态`;
+  $('art-production-title').textContent = `${name} · 美术提交`;
   $('art-production-path').value = path;
-  $('art-production-note').value = '';
-  $('art-production-current').textContent = path ? `当前状态：${production?.status === 'revision' ? '待修改' : '已完成'}` : '当前状态：尚未提交制作图';
-  document.querySelectorAll('input[name="art-production-status"]').forEach(input => {
-    input.checked = input.value === (production?.status === 'revision' ? 'revision' : 'confirmed');
-  });
   $('art-production-message').textContent = '';
   $('art-production-refresh').hidden = true;
-  const list = $('art-production-history-list');
+  $('art-production-dialog').showModal();
+}
+
+function openFeedbackDialog(target, path, production, name) {
+  if (productionBusy) return;
+  productionTarget = target;
+  $('art-feedback-title').textContent = `${name} · 需求反馈`;
+  $('art-feedback-path').value = path;
+  $('art-feedback-note').value = '';
+  const status = production?.status || (path ? 'confirmed' : 'working');
+  $('art-feedback-current').textContent = `当前状态：${{ confirmed: '已完成', revision: '待修改', working: '制作中' }[status]}`;
+  document.querySelectorAll('input[name="art-feedback-status"]').forEach(input => {
+    input.checked = input.value === status;
+  });
+  $('art-feedback-message').textContent = '';
+  $('art-feedback-refresh').hidden = true;
+  const list = $('art-feedback-history-list');
   list.replaceChildren();
   for (const record of [...(production?.history || [])].reverse()) {
     const item = document.createElement('li');
     const time = document.createElement('strong');
-    time.textContent = `${new Date(record.time).toLocaleString()} · ${record.status === 'revision' ? '待修改' : '已完成'}`;
+    time.textContent = `${new Date(record.time).toLocaleString()} · ${{ confirmed: '已完成', revision: '待修改', working: '制作中' }[record.status] || '制作中'}`;
     const image = document.createElement('div');
-    image.textContent = `制作图：${record.imagePath}`;
+    image.textContent = `制作图：${record.imagePath || '尚未提交'}`;
     const note = document.createElement('div');
     note.textContent = `评论：${record.note || '未填写'}`;
     item.append(time, image, note);
     list.append(item);
   }
-  $('art-production-history-empty').hidden = list.children.length > 0;
-  $('art-production-history').open = true;
-  $('art-production-dialog').showModal();
+  $('art-feedback-history-empty').hidden = list.children.length > 0;
+  $('art-feedback-history').open = true;
+  $('art-feedback-dialog').showModal();
 }
 
-$('art-production-close').onclick = $('art-production-cancel').onclick = () => {
-  if (!productionBusy) $('art-production-dialog').close();
-};
-$('art-production-dialog').oncancel = event => { if (productionBusy) event.preventDefault(); };
-$('art-production-refresh').onclick = () => { $('art-production-dialog').close(); load(); };
-$('art-production-form').onsubmit = async event => {
-  event.preventDefault();
-  if (productionBusy || !productionTarget) return;
-  const target = productionTarget;
-  const body = {
-    requestId: target.requestId, origin: target.origin,
-    imagePath: $('art-production-path').value.trim(),
-    status: document.querySelector('input[name="art-production-status"]:checked')?.value,
-    note: $('art-production-note').value.trim(),
+for (const mode of ['production', 'feedback']) {
+  const prefix = `art-${mode}`;
+  $(`${prefix}-close`).onclick = $(`${prefix}-cancel`).onclick = () => {
+    if (!productionBusy) $(`${prefix}-dialog`).close();
   };
-  if (!body.imagePath) { $('art-production-message').textContent = '请填写制作图链接或 NAS 图片路径。'; return; }
-  productionBusy = true;
-  const controls = [...$('art-production-form').elements];
-  for (const control of controls) control.disabled = true;
-  $('art-production-message').textContent = '正在保存制作图、状态和历史记录…';
-  try {
-    const response = await fetch('/levels/api/art-requests/production', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'If-Match': target.revision || '', 'X-Levels-If-Match': target.levelsRevision || '' },
-      body: JSON.stringify(body),
-    });
-    const data = await response.json();
-    if (response.status === 409) $('art-production-refresh').hidden = false;
-    if (!response.ok) throw new Error(data.error || '保存失败，请重试。');
-    artRequests = data;
-    artRequestRevision = response.headers.get('ETag');
-    $('art-production-dialog').close();
-    render(currentLevels, checkGuideInversions(currentLevels).inversions);
-  } catch (error) {
-    $('art-production-message').textContent = error.message || '保存失败，请检查服务连接后重试。';
-  } finally {
-    productionBusy = false;
-    for (const control of controls) control.disabled = false;
-  }
-};
+  $(`${prefix}-dialog`).oncancel = event => { if (productionBusy) event.preventDefault(); };
+  $(`${prefix}-refresh`).onclick = () => { $(`${prefix}-dialog`).close(); load(); };
+  $(`${prefix}-form`).onsubmit = async event => {
+    event.preventDefault();
+    if (productionBusy || !productionTarget) return;
+    const target = productionTarget;
+    const feedback = mode === 'feedback';
+    const body = {
+      requestId: target.requestId, origin: target.origin,
+      action: feedback ? 'feedback' : 'submit',
+      imagePath: $(`${prefix}-path`).value.trim(),
+      status: feedback ? document.querySelector('input[name="art-feedback-status"]:checked')?.value || 'working' : 'confirmed',
+      note: feedback ? $('art-feedback-note').value.trim() : '',
+    };
+    if (!feedback && !body.imagePath) {
+      $(`${prefix}-message`).textContent = '请填写制作图链接或 NAS 图片路径。';
+      return;
+    }
+    productionBusy = true;
+    const controls = [...$(`${prefix}-form`).elements];
+    for (const control of controls) control.disabled = true;
+    $(`${prefix}-message`).textContent = feedback ? '正在保存需求反馈…' : '正在提交制作图…';
+    try {
+      const response = await fetch('/levels/api/art-requests/production', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'If-Match': target.revision || '', 'X-Levels-If-Match': target.levelsRevision || '' },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json();
+      if (response.status === 409) $(`${prefix}-refresh`).hidden = false;
+      if (!response.ok) throw new Error(data.error || '保存失败，请重试。');
+      updateRequests(data, response.headers.get('ETag'));
+      $(`${prefix}-dialog`).close();
+    } catch (error) {
+      $(`${prefix}-message`).textContent = error.message || '保存失败，请检查服务连接后重试。';
+    } finally {
+      productionBusy = false;
+      for (const control of controls) control.disabled = false;
+    }
+  };
+}
 
 async function load() {
   try {

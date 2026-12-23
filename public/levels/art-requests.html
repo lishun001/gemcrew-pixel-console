@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>GemCrew · 美术需求</title>
   <link rel="stylesheet" href="/console.css">
-  <link rel="stylesheet" href="style.css?v=art-details1">
-  <script type="module" src="art-requests.js?v=art-details1"></script>
+  <link rel="stylesheet" href="style.css?v=art-dialogs1">
+  <script type="module" src="art-requests.js?v=art-dialogs1"></script>
 </head>
 <body class="level-page">
   <!-- console-nav -->
@@ -18,7 +18,7 @@
       <div class="gallery-head">
         <h2>美术需求 <span class="gallery-count" id="art-request-count">正在读取</span></h2>
       </div>
-      <p class="form-help">左侧为美术参考图，右侧为美术制作图。点击右侧空白区域添加图片链接；点击图片右上角的小勾查看状态、评论和提交历史，也可更换制作图。</p>
+      <p class="form-help">左侧为美术参考图，右侧为美术制作图。点击右侧图片区域提交制作图；点击卡片顶部的状态图标查看和编辑需求反馈。</p>
       <p id="art-request-error" class="scan-warning" role="status" hidden></p>
       <div id="art-request-grid" class="grid compare-grid compare-show-details"></div>
     </section>
@@ -80,31 +80,50 @@
   <dialog id="art-production-dialog" aria-labelledby="art-production-title">
     <form id="art-production-form">
       <div class="modal-head">
-        <h2 id="art-production-title">制作图与需求状态</h2>
+        <h2 id="art-production-title">美术提交</h2>
         <button type="button" id="art-production-close" class="close" aria-label="关闭">×</button>
       </div>
-      <p id="art-production-current" class="form-help"></p>
       <label for="art-production-path">美术制作图链接或 NAS 图片路径</label>
       <input id="art-production-path" class="info-input" type="text" maxlength="4000" autocomplete="off" placeholder="https://…/图片.png 或 NAS 图片路径 / 文件名" required aria-describedby="art-production-help">
       <p id="art-production-help" class="form-help">支持 HTTP/HTTPS 图片直链、NAS 图片路径和图片文件名。分享页面链接可能无法直接显示图片。</p>
-      <fieldset class="planner-status">
-        <legend>需求状态</legend>
-        <label><input type="radio" name="art-production-status" value="confirmed" required checked> 已完成</label>
-        <label><input type="radio" name="art-production-status" value="revision" required> 待修改</label>
-      </fieldset>
-      <label for="art-production-note">评论 / 修改内容 <span class="optional">选填</span></label>
-      <textarea id="art-production-note" maxlength="2000" placeholder="请输入本次评论或需要修改的内容"></textarea>
-      <details id="art-production-history" class="compare-image-history" open>
-        <summary>提交历史</summary>
-        <p id="art-production-history-empty">暂无提交记录。</p>
-        <ol id="art-production-history-list"></ol>
-      </details>
       <p id="art-production-message" class="form-help" role="status" aria-live="polite"></p>
       <div class="modal-bottom">
-        <span>每次保存都会新增一条历史记录</span>
+        <span></span>
         <div>
           <button type="button" id="art-production-refresh" class="secondary" hidden>刷新需求后重新确认</button>
           <button type="button" id="art-production-cancel" class="secondary">取消</button>
+          <button type="submit" class="primary">提交</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="art-feedback-dialog" aria-labelledby="art-feedback-title">
+    <form id="art-feedback-form">
+      <div class="modal-head">
+        <h2 id="art-feedback-title">需求反馈</h2>
+        <button type="button" id="art-feedback-close" class="close" aria-label="关闭">×</button>
+      </div>
+      <p id="art-feedback-current" class="form-help"></p>
+      <label for="art-feedback-path">当前图片链接</label>
+      <input id="art-feedback-path" class="info-input" type="text" readonly placeholder="尚未提交制作图">
+      <label for="art-feedback-note">评论 / 修改内容 <span class="optional">选填</span></label>
+      <textarea id="art-feedback-note" maxlength="2000" placeholder="请输入本次评论或需要修改的内容"></textarea>
+      <fieldset class="planner-status">
+        <legend>需求状态</legend>
+        <label><input type="radio" name="art-feedback-status" value="confirmed"> 已完成</label>
+        <label><input type="radio" name="art-feedback-status" value="revision"> 待修改</label>
+      </fieldset>
+      <details id="art-feedback-history" class="compare-image-history" open>
+        <summary>历史记录</summary>
+        <p id="art-feedback-history-empty">暂无记录。</p>
+        <ol id="art-feedback-history-list"></ol>
+      </details>
+      <p id="art-feedback-message" class="form-help" role="status" aria-live="polite"></p>
+      <div class="modal-bottom">
+        <span>每次保存都会新增一条历史记录</span>
+        <div>
+          <button type="button" id="art-feedback-refresh" class="secondary" hidden>刷新需求后重新确认</button>
+          <button type="button" id="art-feedback-cancel" class="secondary">取消</button>
           <button type="submit" class="primary">保存</button>
         </div>
       </div>
