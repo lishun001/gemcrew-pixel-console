@@ -208,6 +208,14 @@ function attachDeleteAction(card, target) {
   card.append(button);
 }
 
+document.addEventListener('click', event => {
+  if (event.target.closest('.art-request-delete-trigger, .art-request-delete-button, dialog')) return;
+  for (const card of $('art-request-grid').querySelectorAll('.art-request-delete-visible')) {
+    card.classList.remove('art-request-delete-visible');
+    card.querySelector('.art-request-delete-button').hidden = true;
+  }
+});
+
 function makeProductionSide(target, path, levelId) {
   target = { ...target, revision: artRequestRevision, levelsRevision };
   const side = makeSide('美术制作图', path, levelId);
