@@ -354,13 +354,49 @@ export function createLevelConsole({
       imagePath = await resolveArtRequestImage(path.isAbsolute(imagePath) ? imagePath : await findLibraryImage(imagePath));
     }
     const time = new Date().toISOString();
-    const record = { imagePath, status: input.action === 'submit' ? 'confirmed' : input.status,
+    const record = { imagePath, action: input.action || 'submit', status: input.action === 'submit' ? 'confirmed' : input.status,
       note: input.action === 'submit' ? '' : input.note.trim(), time, ip: request.socket.remoteAddress };
     item.production = { ...record, history: [...(Array.isArray(item.production?.history) ? item.production.history : []), record] };
     await backup('before-art-production');
     // Current state and its history are written together, so interrupted saves cannot split them.
     await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n');
     return items;
+  }
+
+  async function applyArtProduction(request, input) {
+    const items = await readArtRequests();
+    if (request.headers['if-match'] !== '"' + hash(JSON.stringify(items)) + '"') {
+      throw httpError(409, '美术需求已在其他页面更新，请刷新并确认后重试。');
+    }
+    const item = items.find(item => item.id === input.requestId);
+    if (!item) throw httpError(404, '这条美术需求已不存在，请刷新页面。');
+    const levelId = item.linkedLevelId !== undefined ? item.linkedLevelId :
+      item.origin?.type === 'inversion' ? item.origin.levelId : null;
+    if (!Number.isInteger(levelId) || levelId < 1 || levelId > 1500) {
+      throw httpError(400, '请先为此需求关联关卡。');
+    }
+    const data = JSON.parse((await readOptional(levelsFile)) ?? '{}');
+    const previous = data[levelId];
+    if (typeof previous === 'string' ? previous.trim() : previous?.path?.trim()) {
+      throw httpError(409, '当前关卡已经有图，无法应用。');
+    }
+    if (request.headers['x-levels-if-match'] !== '"' + hash(JSON.stringify(data)) + '"') {
+      throw httpError(409, '关卡序列已更新，请刷新并确认后重试。');
+    }
+    let imagePath = item.production?.imagePath;
+    if (!imagePath) throw httpError(400, '请先提交美术制作图。');
+    if (/^https?:\/\//i.test(imagePath)) {
+      try { imagePath = decodeURIComponent(new URL(imagePath).pathname); }
+      catch { throw httpError(400, '图片链接无效。'); }
+      imagePath = await findLibraryImage(imagePath);
+    } else if (!path.isAbsolute(imagePath)) {
+      imagePath = await findLibraryImage(imagePath);
+    }
+    const source = await resolveArtRequestImage(imagePath);
+    data[levelId] = { ...(previous && typeof previous === 'object' ? previous : {}), path: source };
+    await saveLevels({ headers: { ...request.headers, 'if-match': request.headers['x-levels-if-match'],
+      'x-level-action': 'apply-art-production' }, socket: request.socket }, data);
+    return data;
   }
 
   async function applyModifiedImage(request, input) {
@@ -499,6 +535,18 @@ export function createLevelConsole({
       });
       response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');
       return sendJson(response, 200, items);
+    }
+
+    if (route === '/levels/api/art-requests/apply' && method === 'POST') {
+      let input;
+      try { input = JSON.parse(await readBody(request, 16384)); }
+      catch (error) { if (error.status) throw error; throw httpError(400, '应用图片参数无效。'); }
+      if (!input || typeof input.requestId !== 'string' || !input.requestId) {
+        throw httpError(400, '请选择需要应用的美术需求。');
+      }
+      const data = await useData(() => applyArtProduction(request, input));
+      response.setHeader('ETag', '"' + hash(JSON.stringify(data)) + '"');
+      return sendJson(response, 200, data);
     }
 
     if (route === '/levels/api/art-requests/production' && method === 'POST') {

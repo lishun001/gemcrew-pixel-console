@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>GemCrew · 美术需求</title>
   <link rel="stylesheet" href="/console.css">
-  <link rel="stylesheet" href="style.css?v=art-dialogs1">
-  <script type="module" src="art-requests.js?v=art-dialogs1"></script>
+  <link rel="stylesheet" href="style.css?v=art-apply-filter1">
+  <script type="module" src="art-requests.js?v=art-apply-filter1"></script>
 </head>
 <body class="level-page">
   <!-- console-nav -->
@@ -17,9 +17,19 @@
     <section class="gallery">
       <div class="gallery-head">
         <h2>美术需求 <span class="gallery-count" id="art-request-count">正在读取</span></h2>
+        <div class="art-status-filter">
+          <label for="art-status-filter">需求状态</label>
+          <select id="art-status-filter">
+            <option value="">全部状态</option>
+            <option value="confirmed">已完成</option>
+            <option value="revision">待修改</option>
+            <option value="working">制作中</option>
+          </select>
+        </div>
       </div>
       <p class="form-help">左侧为美术参考图，右侧为美术制作图。点击右侧图片区域提交制作图；点击卡片顶部的状态图标查看和编辑需求反馈。</p>
       <p id="art-request-error" class="scan-warning" role="status" hidden></p>
+      <p id="art-filter-empty" class="form-help" hidden>暂无符合此状态的美术需求。</p>
       <div id="art-request-grid" class="grid compare-grid compare-show-details"></div>
     </section>
   </main>
@@ -119,6 +129,9 @@
         <ol id="art-feedback-history-list"></ol>
       </details>
       <p id="art-feedback-message" class="form-help" role="status" aria-live="polite"></p>
+      <div class="art-feedback-apply">
+        <button type="button" id="art-feedback-apply" class="primary">应用</button>
+      </div>
       <div class="modal-bottom">
         <span>每次保存都会新增一条历史记录</span>
         <div>
