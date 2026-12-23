@@ -111,7 +111,7 @@ export function createLevelConsole({
   async function finishPendingSave() {
     const pending = await readOptional(pendingFile);
     if (pending === null) return;
-    const { data, record, historySize } = JSON.parse(pending);
+    const { data, record, historySize, artRequests } = JSON.parse(pending);
     const history = await open(historyFile, 'a', 0o600);
     try {
       const { size } = await history.stat();
@@ -122,6 +122,7 @@ export function createLevelConsole({
       await history.close();
     }
     await writeAtomic(levelsFile, JSON.stringify(data, null, 2) + '\n');
+    if (artRequests) await writeAtomic(artRequestsFile, JSON.stringify(artRequests, null, 2) + '\n');
     await rm(pendingFile);
   }
 
@@ -144,7 +145,7 @@ export function createLevelConsole({
     return work;
   }
 
-  async function saveLevels(request, data) {
+  async function saveLevels(request, data, artRequests) {
     const previous = JSON.parse((await readOptional(levelsFile)) ?? '{}');
     if (request.headers['if-match'] !== '"' + hash(JSON.stringify(previous)) + '"') {
       throw httpError(409, '其他人已修改关卡，请刷新后重试。');
@@ -169,7 +170,7 @@ export function createLevelConsole({
       action: request.headers['x-level-action'] ?? 'save',
       changes,
     };
-    await writeAtomic(pendingFile, JSON.stringify({ data, record, historySize }));
+    await writeAtomic(pendingFile, JSON.stringify({ data, record, historySize, artRequests }));
     await finishPendingSave();
   }
 
@@ -272,7 +273,7 @@ export function createLevelConsole({
       const id = Number(input.competitorLevelId);
       if (!Number.isSafeInteger(id) || id < 1) throw httpError(400, '请选择有效的竞品关卡。');
       const project = competitorProject(input.project);
-      if (previous.some(item => item.image?.type === 'competitor' &&
+      if (previous.some(item => !item.deletedAt && item.image?.type === 'competitor' &&
           (item.image.project ?? 'foodhunt') === project && Number(item.image.levelId) === id)) return previous;
       let catalog;
       try {
@@ -307,6 +308,7 @@ export function createLevelConsole({
       throw httpError(409, '美术需求已在其他页面更新，请刷新并确认后重试。');
     }
     let item = items.find(item => item.id === input.requestId);
+    if (item?.deletedAt) throw httpError(404, '这条美术需求已删除，请刷新页面。');
     let currentImagePath = item?.production?.imagePath || '';
     if (!item) {
       if (input.requestId) throw httpError(404, '这条美术需求已不存在，请刷新页面。');
@@ -369,7 +371,8 @@ export function createLevelConsole({
       throw httpError(409, '美术需求已在其他页面更新，请刷新并确认后重试。');
     }
     const item = items.find(item => item.id === input.requestId);
-    if (!item) throw httpError(404, '这条美术需求已不存在，请刷新页面。');
+    if (!item || item.deletedAt) throw httpError(404, '这条美术需求已不存在，请刷新页面。');
+    if (item.appliedAt) throw httpError(409, '这条美术需求已应用，请刷新页面。');
     const levelId = item.linkedLevelId !== undefined ? item.linkedLevelId :
       item.origin?.type === 'inversion' ? item.origin.levelId : null;
     if (!Number.isInteger(levelId) || levelId < 1 || levelId > 1500) {
@@ -394,9 +397,45 @@ export function createLevelConsole({
     }
     const source = await resolveArtRequestImage(imagePath);
     data[levelId] = { ...(previous && typeof previous === 'object' ? previous : {}), path: source };
+    item.appliedAt = new Date().toISOString();
+    item.appliedLevelId = levelId;
     await saveLevels({ headers: { ...request.headers, 'if-match': request.headers['x-levels-if-match'],
-      'x-level-action': 'apply-art-production' }, socket: request.socket }, data);
-    return data;
+      'x-level-action': 'apply-art-production' }, socket: request.socket }, data, items);
+    return { levels: data, requests: items };
+  }
+
+  async function deleteArtRequest(request, input) {
+    const items = await readArtRequests();
+    if (request.headers['if-match'] !== '"' + hash(JSON.stringify(items)) + '"') {
+      throw httpError(409, '美术需求已在其他页面更新，请刷新并确认后重试。');
+    }
+    let item = items.find(item => item.id === input.requestId);
+    if (!item) {
+      if (input.requestId) throw httpError(404, '这条美术需求已不存在，请刷新页面。');
+      const levels = JSON.parse((await readOptional(levelsFile)) ?? '{}');
+      if (request.headers['x-levels-if-match'] !== '"' + hash(JSON.stringify(levels)) + '"') {
+        throw httpError(409, '关卡序列已更新，请刷新并确认后重试。');
+      }
+      const origin = input.origin;
+      const demand = checkGuideInversions(levels).inversions.find(row =>
+        row.id === origin?.levelId && row.guideId === origin?.guideId && row.mechanism === origin?.mechanism);
+      if (!demand) throw httpError(409, '这条倒挂需求已变化，请刷新并确认后重试。');
+      const pathOf = entry => typeof entry === 'string' ? entry : entry?.path || '';
+      const currentOrigin = { type: 'inversion', levelId: demand.id, guideId: demand.guideId, mechanism: demand.mechanism,
+        levelPath: pathOf(levels[demand.id]), referencePath: pathOf(levels[demand.guideId]) };
+      if (!isDeepStrictEqual(origin, currentOrigin) || items.some(existing => isDeepStrictEqual(existing.origin, currentOrigin))) {
+        throw httpError(409, '这条需求已更新，请刷新并确认后重试。');
+      }
+      item = { id: randomBytes(12).toString('hex'), origin: currentOrigin,
+        image: { type: 'nas', path: currentOrigin.referencePath },
+        description: `${demand.mechanism} · 美术参考：第 ${demand.guideId} 关`, createdAt: new Date().toISOString() };
+      items.push(item);
+    }
+    if (item.deletedAt) throw httpError(404, '这条美术需求已删除，请刷新页面。');
+    await backup('before-art-delete');
+    item.deletedAt = new Date().toISOString();
+    await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n');
+    return items;
   }
 
   async function applyModifiedImage(request, input) {
@@ -526,13 +565,27 @@ export function createLevelConsole({
           throw httpError(409, '美术需求已在其他页面更新，请关闭弹窗，刷新后重新确认。');
         }
         const item = items.find(item => item.id === input.requestId);
-        if (!item) throw httpError(404, '这条美术需求已不存在，请刷新页面。');
+        if (!item || item.deletedAt) throw httpError(404, '这条美术需求已不存在，请刷新页面。');
         item.linkedLevelId = input.levelId;
         item.modificationNote = input.modificationNote.trim();
         await backup('before-art-details');
         await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n');
         return items;
       });
+      response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');
+      return sendJson(response, 200, items);
+    }
+
+    if (route === '/levels/api/art-requests/delete' && method === 'POST') {
+      let input;
+      try { input = JSON.parse(await readBody(request, 16384)); }
+      catch (error) { if (error.status) throw error; throw httpError(400, '删除需求参数无效。'); }
+      if (!input || typeof input !== 'object' || Array.isArray(input) ||
+          (input.requestId !== undefined && (typeof input.requestId !== 'string' || !input.requestId)) ||
+          (!input.requestId && (!input.origin || typeof input.origin !== 'object' || Array.isArray(input.origin)))) {
+        throw httpError(400, '请选择需要删除的美术需求。');
+      }
+      const items = await useData(() => deleteArtRequest(request, input));
       response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');
       return sendJson(response, 200, items);
     }
@@ -545,7 +598,8 @@ export function createLevelConsole({
         throw httpError(400, '请选择需要应用的美术需求。');
       }
       const data = await useData(() => applyArtProduction(request, input));
-      response.setHeader('ETag', '"' + hash(JSON.stringify(data)) + '"');
+      response.setHeader('ETag', '"' + hash(JSON.stringify(data.levels)) + '"');
+      response.setHeader('X-Art-Requests-ETag', '"' + hash(JSON.stringify(data.requests)) + '"');
       return sendJson(response, 200, data);
     }
 

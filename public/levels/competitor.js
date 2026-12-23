@@ -13,7 +13,7 @@ const importingArt = new Set();
 
 function rememberArtRequests(items) {
   artRequestReadVersion++;
-  artRequestKeys = new Set(items.filter(item => item.image?.type === 'competitor')
+  artRequestKeys = new Set(items.filter(item => !item.deletedAt && item.image?.type === 'competitor')
     .map(item => `${item.image.project ?? 'foodhunt'}:${Number(item.image.levelId)}`));
   artRequestsReady = true;
 }

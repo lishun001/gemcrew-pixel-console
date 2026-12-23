@@ -6,6 +6,7 @@ const competitorSummaries = new Map();
 const competitorNames = { foodhunt: 'Food Hunt', colonyflow: 'Colony Flow' };
 let productionTarget = null, productionBusy = false;
 let detailsRequestId = null, detailsRevision = null, detailsBusy = false;
+let deleteTarget = null, deleteBusy = false;
 
 function imageInfo(path) {
   if (/^https?:\/\//i.test(path)) {
@@ -162,7 +163,12 @@ function makePair(levelId, description) {
   heading.className = 'compare-heading';
   const title = document.createElement('span');
   title.textContent = levelId ? `第 ${levelId} 关` : '关卡未关联';
-  heading.append(title);
+  const gap = document.createElement('span');
+  gap.className = 'art-request-delete-trigger';
+  gap.setAttribute('role', 'button');
+  gap.setAttribute('aria-label', '显示删除美术需求按钮');
+  gap.tabIndex = 0;
+  heading.append(title, gap);
   pair.append(heading);
   if (description) {
     const note = document.createElement('p');
@@ -172,6 +178,34 @@ function makePair(levelId, description) {
     pair.append(note);
   }
   return pair;
+}
+
+function attachDeleteAction(card, target) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'art-request-delete-button close';
+  button.setAttribute('aria-label', '删除美术需求');
+  button.textContent = '×';
+  button.hidden = true;
+  const reveal = () => {
+    card.classList.add('art-request-delete-visible');
+    button.hidden = false;
+  };
+  const gap = card.querySelector('.art-request-delete-trigger');
+  gap.ondblclick = reveal;
+  gap.onkeydown = event => {
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); reveal(); }
+  };
+  button.onclick = () => {
+    if (deleteBusy) return;
+    deleteTarget = { ...target, card, revision: artRequestRevision, levelsRevision };
+    const level = card.querySelector('.art-request-linked-level')?.textContent;
+    $('art-delete-description').textContent = `确认删除${level ? level + '的' : '这条'}美术需求？`;
+    $('art-delete-message').textContent = '';
+    $('art-delete-refresh').hidden = true;
+    $('art-delete-dialog').showModal();
+  };
+  card.append(button);
 }
 
 function makeProductionSide(target, path, levelId) {
@@ -287,6 +321,7 @@ function makeManualRequest(request, inactive = false) {
     makeProductionSide({ requestId: request.id }, request.production?.imagePath || '', levelId));
   card.insertBefore(columns, card.querySelector('.art-request-description'));
   updateManualDetails(card, request, inactive);
+  attachDeleteAction(card, { requestId: request.id });
   return card;
 }
 
@@ -319,7 +354,7 @@ async function openDetailsDialog(requestId) {
     if (!response.ok) throw new Error('无法读取美术需求，请检查服务连接或重新登录。');
     const items = await response.json();
     const item = items.find(item => item.id === requestId);
-    if (!item) throw new Error('这条美术需求已不存在，请刷新页面。');
+    if (!item || item.deletedAt) throw new Error('这条美术需求已不存在，请刷新页面。');
     detailsRevision = response.headers.get('ETag');
     if (!detailsRevision) throw new Error('无法读取需求版本，请刷新页面后重试。');
     detailsRequestId = requestId;
@@ -467,7 +502,7 @@ function render(levels, demands) {
     const saved = savedByOrigin.get(originKey(origin));
     if (saved) {
       displayed.add(saved.id);
-      fragment.append(makeManualRequest(saved));
+      if (!saved.appliedAt && !saved.deletedAt) fragment.append(makeManualRequest(saved));
       continue;
     }
     const pair = makePair(demand.id, `${demand.mechanism} · 美术参考：第 ${demand.guideId} 关`);
@@ -477,9 +512,10 @@ function render(levels, demands) {
       makeProductionSide({ origin }, madeImagePath(entry), demand.id));
     pair.insertBefore(columns, pair.querySelector('.art-request-description'));
     updateProductionFeedback(pair, { origin }, madeImagePath(entry), null, demand.id);
+    attachDeleteAction(pair, { origin });
     fragment.append(pair);
   }
-  for (const request of artRequests) if (!displayed.has(request.id)) fragment.append(makeManualRequest(request, request.origin?.type === 'inversion'));
+  for (const request of artRequests) if (!request.appliedAt && !request.deletedAt && !displayed.has(request.id)) fragment.append(makeManualRequest(request, request.origin?.type === 'inversion'));
   fragment.append(makeAddCard());
   grid.replaceChildren(fragment);
   applyStatusFilter();
@@ -520,6 +556,42 @@ function applyStatusFilter() {
 }
 
 $('art-status-filter').onchange = applyStatusFilter;
+
+$('art-delete-close').onclick = $('art-delete-cancel').onclick = () => {
+  if (!deleteBusy) $('art-delete-dialog').close();
+};
+$('art-delete-dialog').oncancel = event => { if (deleteBusy) event.preventDefault(); };
+$('art-delete-refresh').onclick = () => { $('art-delete-dialog').close(); load(); };
+$('art-delete-form').onsubmit = async event => {
+  event.preventDefault();
+  if (deleteBusy || !deleteTarget) return;
+  deleteBusy = true;
+  const target = deleteTarget;
+  const controls = [...$('art-delete-form').elements];
+  for (const control of controls) control.disabled = true;
+  $('art-delete-message').textContent = '正在删除美术需求…';
+  try {
+    const response = await fetch('/levels/api/art-requests/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': target.revision || '', 'X-Levels-If-Match': target.levelsRevision || '' },
+      body: JSON.stringify({ requestId: target.requestId, origin: target.origin }),
+    });
+    const items = await response.json();
+    if (response.status === 409 || response.status === 404) $('art-delete-refresh').hidden = false;
+    if (!response.ok) throw new Error(items.error || '删除失败，请重试。');
+    artRequests = items;
+    artRequestRevision = response.headers.get('ETag');
+    target.card.remove();
+    applyStatusFilter();
+    $('art-delete-dialog').close();
+    deleteTarget = null;
+  } catch (error) {
+    $('art-delete-message').textContent = error.message || '删除失败，请重试。';
+  } finally {
+    deleteBusy = false;
+    for (const control of controls) control.disabled = false;
+  }
+};
 
 function updateSourceFields() {
   const source = document.querySelector('input[name="art-request-source"]:checked').value;
@@ -702,11 +774,16 @@ $('art-feedback-apply').onclick = async () => {
     const data = await response.json();
     if (response.status === 409) $('art-feedback-refresh').hidden = false;
     if (!response.ok) throw new Error(data.error || '应用失败，请重试。');
-    currentLevels = data;
+    currentLevels = data.levels;
     levelsRevision = response.headers.get('ETag');
-    target.levelsRevision = levelsRevision;
-    render(currentLevels, checkGuideInversions(currentLevels).inversions);
-    $('art-feedback-message').textContent = '制作图已应用到关联关卡。';
+    artRequests = data.requests;
+    artRequestRevision = response.headers.get('X-Art-Requests-ETag');
+    for (const card of $('art-request-grid').querySelectorAll('[data-request-id]')) {
+      if (card.dataset.requestId === target.requestId) card.remove();
+    }
+    applyStatusFilter();
+    $('art-feedback-dialog').close();
+    productionTarget = null;
   } catch (error) {
     $('art-feedback-message').textContent = error.message || '应用失败，请重试。';
   } finally {

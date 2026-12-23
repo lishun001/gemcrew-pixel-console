@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>GemCrew · 美术需求</title>
   <link rel="stylesheet" href="/console.css">
-  <link rel="stylesheet" href="style.css?v=art-apply-filter1">
-  <script type="module" src="art-requests.js?v=art-apply-filter1"></script>
+  <link rel="stylesheet" href="style.css?v=art-delete1">
+  <script type="module" src="art-requests.js?v=art-delete1"></script>
 </head>
 <body class="level-page">
   <!-- console-nav -->
@@ -138,6 +138,24 @@
           <button type="button" id="art-feedback-refresh" class="secondary" hidden>刷新需求后重新确认</button>
           <button type="button" id="art-feedback-cancel" class="secondary">取消</button>
           <button type="submit" class="primary">保存</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="art-delete-dialog" aria-labelledby="art-delete-title" aria-describedby="art-delete-description">
+    <form id="art-delete-form">
+      <div class="modal-head">
+        <h2 id="art-delete-title">删除美术需求</h2>
+        <button type="button" id="art-delete-close" class="close" aria-label="关闭">×</button>
+      </div>
+      <p id="art-delete-description"></p>
+      <p id="art-delete-message" class="form-help" role="status" aria-live="polite"></p>
+      <div class="modal-bottom">
+        <span></span>
+        <div>
+          <button type="button" id="art-delete-refresh" class="secondary" hidden>刷新需求后重新确认</button>
+          <button type="button" id="art-delete-cancel" class="secondary">取消</button>
+          <button type="submit" class="primary">确认删除</button>
         </div>
       </div>
     </form>

@@ -442,6 +442,11 @@
 .art-request-edit-title { cursor: pointer; }
 .art-request-edit-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .art-request-linked-level { margin-left: auto; text-align: right; }
+.art-request-pair { position: relative; }
+.art-request-pair .compare-heading > .art-request-delete-trigger { flex: 1; min-width: 24px; align-self: stretch; }
+.art-request-delete-trigger:focus-visible { outline: 2px solid var(--accent); }
+.art-request-delete-visible .compare-heading { padding-right: 34px; }
+.level-page .art-request-delete-button { position: absolute; top: 14px; right: 14px; width: 26px; height: 26px; padding: 0; font-size: 20px; }
 .level-page .art-request-modification-note { margin-top: 12px; color: var(--accent); font-size: 11px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .art-request-competitor-preview { margin-top: 10px; max-width: 180px; aspect-ratio: 1; overflow: hidden; background: var(--inset); border: 1px solid var(--border); border-radius: var(--control-radius); }
 .art-request-preview-canvas { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
