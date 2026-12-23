@@ -466,6 +466,32 @@ export function createLevelConsole({
       return sendJson(response, 201, items);
     }
 
+    if (route === '/levels/api/art-requests/details' && method === 'POST') {
+      let input;
+      try { input = JSON.parse(await readBody(request, 16384)); }
+      catch (error) { if (error.status) throw error; throw httpError(400, '需求信息参数无效。'); }
+      if (!input || typeof input.requestId !== 'string' || !input.requestId ||
+          (input.levelId !== null && (!Number.isInteger(input.levelId) || input.levelId < 1 || input.levelId > 1500)) ||
+          typeof input.modificationNote !== 'string' || Array.from(input.modificationNote).length > 2000) {
+        throw httpError(400, '关联关卡请填写 1～1500 的整数或留空，美术修改备注最多 2000 字。');
+      }
+      const items = await useData(async () => {
+        const items = await readArtRequests();
+        if (request.headers['if-match'] !== '"' + hash(JSON.stringify(items)) + '"') {
+          throw httpError(409, '美术需求已在其他页面更新，请关闭弹窗，刷新后重新确认。');
+        }
+        const item = items.find(item => item.id === input.requestId);
+        if (!item) throw httpError(404, '这条美术需求已不存在，请刷新页面。');
+        item.linkedLevelId = input.levelId;
+        item.modificationNote = input.modificationNote.trim();
+        await backup('before-art-details');
+        await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n');
+        return items;
+      });
+      response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');
+      return sendJson(response, 200, items);
+    }
+
     if (route === '/levels/api/art-requests/production' && method === 'POST') {
       let input;
       try { input = JSON.parse(await readBody(request, 16384)); }

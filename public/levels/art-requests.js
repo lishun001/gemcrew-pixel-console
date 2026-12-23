@@ -5,6 +5,7 @@ let artRequests = [], artRequestRevision = null, levelsRevision = null, currentL
 const competitorSummaries = new Map();
 const competitorNames = { foodhunt: 'Food Hunt', colonyflow: 'Colony Flow' };
 let productionTarget = null, productionBusy = false;
+let detailsRequestId = null, detailsRevision = null, detailsBusy = false;
 
 function imageInfo(path) {
   if (/^https?:\/\//i.test(path)) {
@@ -208,9 +209,29 @@ function makeProductionSide(target, path, production, levelId) {
 }
 
 function makeManualRequest(request, inactive = false) {
-  const levelId = request.origin?.type === 'inversion' ? request.origin.levelId : null;
+  const levelId = request.linkedLevelId !== undefined ? request.linkedLevelId :
+    request.origin?.type === 'inversion' ? request.origin.levelId : null;
   const card = makePair(levelId, request.description);
-  if (request.importSource === 'competitor-compare') card.querySelector('.compare-heading > span').textContent = '美术需求';
+  const heading = card.querySelector('.compare-heading');
+  const title = heading.querySelector('span');
+  title.textContent = levelId || request.importSource === 'competitor-compare' ? '美术需求' : '关卡未关联';
+  title.className = 'art-request-edit-title';
+  title.setAttribute('role', 'button');
+  title.tabIndex = 0;
+  title.setAttribute('aria-label', `编辑${title.textContent}`);
+  title.ondblclick = () => openDetailsDialog(request.id);
+  title.onkeydown = event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      openDetailsDialog(request.id);
+    }
+  };
+  if (levelId) {
+    const linkedLevel = document.createElement('span');
+    linkedLevel.className = 'art-request-linked-level';
+    linkedLevel.textContent = `第 ${levelId} 关`;
+    heading.append(linkedLevel);
+  }
   const source = request.image;
   const columns = document.createElement('div');
   columns.className = 'compare-columns';
@@ -228,8 +249,78 @@ function makeManualRequest(request, inactive = false) {
     note.textContent = '原倒挂记录已变化；此处保留原需求的参考图、制作图和提交历史。';
     card.append(note);
   }
+  if (request.modificationNote) {
+    const note = document.createElement('p');
+    note.className = 'art-request-modification-note';
+    note.textContent = request.modificationNote;
+    card.append(note);
+  }
   return card;
 }
+
+async function openDetailsDialog(requestId) {
+  if (detailsBusy) return;
+  detailsBusy = true;
+  try {
+    const response = await fetch('/levels/api/art-requests', { cache: 'no-store' });
+    if (!response.ok) throw new Error('无法读取美术需求，请检查服务连接或重新登录。');
+    const items = await response.json();
+    const item = items.find(item => item.id === requestId);
+    if (!item) throw new Error('这条美术需求已不存在，请刷新页面。');
+    detailsRevision = response.headers.get('ETag');
+    if (!detailsRevision) throw new Error('无法读取需求版本，请刷新页面后重试。');
+    detailsRequestId = requestId;
+    const levelId = item.linkedLevelId !== undefined ? item.linkedLevelId :
+      item.origin?.type === 'inversion' ? item.origin.levelId : null;
+    $('art-details-level-id').value = levelId ?? '';
+    $('art-details-note').value = item.modificationNote || '';
+    $('art-details-message').textContent = '';
+    $('art-details-dialog').showModal();
+  } catch (error) {
+    $('art-request-error').textContent = error.message || '无法打开需求编辑窗口。';
+    $('art-request-error').hidden = false;
+  } finally {
+    detailsBusy = false;
+  }
+}
+
+$('art-details-close').onclick = $('art-details-cancel').onclick = () => {
+  if (!detailsBusy) $('art-details-dialog').close();
+};
+$('art-details-dialog').oncancel = event => { if (detailsBusy) event.preventDefault(); };
+$('art-details-form').onsubmit = async event => {
+  event.preventDefault();
+  if (detailsBusy) return;
+  const rawId = $('art-details-level-id').value.trim();
+  const levelId = rawId ? Number(rawId) : null;
+  if (rawId && (!/^\d+$/.test(rawId) || !Number.isInteger(levelId) || levelId < 1 || levelId > 1500)) {
+    $('art-details-message').textContent = '关联关卡请填写 1～1500 的整数或留空。';
+    return;
+  }
+  detailsBusy = true;
+  const controls = [...$('art-details-form').elements];
+  for (const control of controls) control.disabled = true;
+  $('art-details-message').textContent = '正在保存需求信息…';
+  try {
+    const response = await fetch('/levels/api/art-requests/details', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': detailsRevision },
+      body: JSON.stringify({ requestId: detailsRequestId, levelId, modificationNote: $('art-details-note').value.trim() }),
+    });
+    const items = await response.json();
+    if (!response.ok) throw new Error(items.error || '保存失败，请重试。');
+    artRequests = items;
+    artRequestRevision = response.headers.get('ETag');
+    render(currentLevels, checkGuideInversions(currentLevels).inversions);
+    $('art-request-error').hidden = true;
+    $('art-details-dialog').close();
+  } catch (error) {
+    $('art-details-message').textContent = error.message || '保存失败，请重试。';
+  } finally {
+    detailsBusy = false;
+    for (const control of controls) control.disabled = false;
+  }
+};
 
 function makeAddCard() {
   const button = document.createElement('button');
