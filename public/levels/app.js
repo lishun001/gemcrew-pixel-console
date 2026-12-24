@@ -5,6 +5,7 @@ const $ = id => document.getElementById(id);
 let levels = {};
 let levelSearch = '';
 let levelRange = null;
+const selectedMechanisms = new Set();
 let editing = false, draft = [], dragged = null, editSnapshot = '';
 const backToTop = $('back-to-top');
 function updateBackToTop() { backToTop.hidden = editing || window.scrollY < 400; }
@@ -24,7 +25,62 @@ function updateOptions() {
   const colors = [...new Set(Object.values(levels).filter(Boolean).map(p => meta(pathOf(p)).color).filter(Boolean))].sort((a,b) => Number(a)-Number(b));
   $('colors').replaceChildren(new Option('全部颜色数', ''), ...colors.map(c => new Option(`${c} 色`, c)));
   if (colors.includes(current)) $('colors').value = current;
+  const names = [...new Set([...mechanisms, ...Object.values(levels).flatMap(mechanismsOf), ...selectedMechanisms])];
+  const fragment = document.createDocumentFragment();
+  for (const name of names) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.value = name;
+    input.setAttribute('aria-label', name);
+    input.checked = selectedMechanisms.has(name);
+    const text = document.createElement('span');
+    text.textContent = name;
+    label.append(input, text);
+    fragment.append(label);
+  }
+  $('mechanism-filter-options').replaceChildren(fragment);
+  updateMechanismFilter();
 }
+
+function mechanismsOf(entry) {
+  const value = entry?.mechanism;
+  const names = Array.isArray(value) ? value : [value];
+  return names.filter(name => typeof name === 'string' && name.trim()).map(name => name.trim());
+}
+
+function updateMechanismFilter() {
+  const count = selectedMechanisms.size;
+  $('mechanism-filter-summary').textContent = count ? `已选 ${count} 个机制` : '全部机制';
+  $('mechanism-filter-summary').title = [...selectedMechanisms].join('、');
+  $('mechanism-filter-summary').setAttribute('aria-disabled', String(editing));
+  $('mechanism-filter-options').disabled = editing;
+  $('mechanism-filter-help').textContent = `同时包含所选机制，最多选 5 个（已选 ${count}/5）`;
+  for (const input of $('mechanism-filter-options').querySelectorAll('input')) {
+    input.checked = selectedMechanisms.has(input.value);
+    input.disabled = editing || (count >= 5 && !input.checked);
+  }
+}
+
+$('mechanism-filter-options').onchange = event => {
+  const input = event.target;
+  if (input.type !== 'checkbox' || editing) return;
+  if (input.checked && selectedMechanisms.size < 5) selectedMechanisms.add(input.value);
+  if (!input.checked) selectedMechanisms.delete(input.value);
+  updateMechanismFilter();
+  render();
+};
+$('mechanism-filter-summary').onclick = event => { if (editing) event.preventDefault(); };
+document.addEventListener('click', event => {
+  if (!$('mechanism-filter').contains(event.target)) $('mechanism-filter').open = false;
+});
+$('mechanism-filter').onkeydown = event => {
+  if (event.key === 'Escape') {
+    $('mechanism-filter').open = false;
+    $('mechanism-filter-summary').focus();
+  }
+};
+
 function render({ progressive = false } = {}) {
   const color = $('colors').value, mode = $('mode').value, planning = $('planning').value, difficulty = $('difficulty').value, levelType = $('level-type').value;
   const tagFilter = ['normal', 'hard', 'super hard'].includes(levelType) ? levelType : '';
@@ -41,6 +97,7 @@ function render({ progressive = false } = {}) {
     if (levelSearch && i !== Number(levelSearch) && !String(entry?.actualLevelId ?? '').includes(levelSearch)) continue;
     if ((color && m.color !== color) || (mode && m.mode !== mode) || (planning && (!path || (planning === 'done') !== hasLevelInfo(entry)))) continue;
     if (difficulty && (!path || entry?.actualDifficulty !== difficulty)) continue;
+    if (selectedMechanisms.size && ![...selectedMechanisms].every(name => mechanismsOf(entry).includes(name))) continue;
     rows.push({ i, entry, path, m });
   }
   renderCards($('grid'), rows, ({ i, entry, path, m }) => {
@@ -294,7 +351,9 @@ function setInfoSkillVisible(visible) {
 }
 $('info-skill-toggle').onclick = () => setInfoSkillVisible($('info-level-skill').hidden);
 let detailsId, detailsEntry;
+let actualIdCheck = 0, detailsSaving = false;
 function openDetails(id, entry) {
+  actualIdCheck++;
   detailsId=id; detailsEntry=entry; const data=typeof entry==='object' && entry ? entry : {};
   $('level-tag').value=data.levelTag || ''; $('actual-difficulty').value=data.actualDifficulty || ''; $('level-skill').value=data.levelSkill || ''; $('competitor-level').value=data.competitorLevel || '';
   $('details-title').textContent=`第 ${id} 关信息录入`; $('actual-level-id').value=data.actualLevelId || '';
@@ -329,15 +388,69 @@ function updatePictureDescription() {
 }
 document.querySelectorAll('input[name="picture"]').forEach(input=>input.addEventListener('change',updatePictureDescription));
 document.querySelectorAll('input[name=\"guide\"]').forEach(input=>input.addEventListener('change',updateGuideNote));
-$('details-close').onclick=$('details-cancel').onclick=()=>$('details-dialog').close();
+function actualIdConflict(data, id, value) {
+  const normalized = value.replace(/^0+(?=\d)/, '');
+  const used = new Set(), conflicts = [];
+  for (const [key, entry] of Object.entries(data)) {
+    if (String(key) === String(id)) continue;
+    const actualId = String(entry?.actualLevelId ?? '').trim();
+    if (!/^\d+$/.test(actualId)) continue;
+    const number = actualId.replace(/^0+(?=\d)/, '');
+    used.add(number);
+    if (number === normalized) conflicts.push(key);
+  }
+  let available = 1;
+  while (used.has(String(available))) available++;
+  return { conflicts, available: String(available) };
+}
+
+function confirmActualId(data, id, value) {
+  if (!value) return true;
+  const { conflicts, available } = actualIdConflict(data, id, value);
+  if (!conflicts.length) return true;
+  const accepted = confirm(`实际关卡数字 ID ${value} 重复，已被第 ${conflicts.join('、')} 关使用。是否应用当前最小未占用 ID ${available}？`);
+  if (accepted) $('actual-level-id').value = available;
+  else $('actual-level-id').focus();
+  return accepted;
+}
+
+$('actual-level-id').onchange = async () => {
+  const check = ++actualIdCheck, id = detailsId, value = $('actual-level-id').value.trim();
+  if (detailsSaving || !/^\d+$/.test(value)) return;
+  try {
+    const response = await fetch('/levels/api/levels', { cache: 'no-store' });
+    if (!response.ok) throw Error();
+    const current = await response.json();
+    if (check !== actualIdCheck || id !== detailsId || !$('details-dialog').open || $('actual-level-id').value.trim() !== value) return;
+    confirmActualId(current, id, value);
+  } catch {
+    // The save handler retries this check against the latest sequence.
+  }
+};
+$('details-close').onclick=$('details-cancel').onclick=()=>{
+  if (detailsSaving) return;
+  actualIdCheck++;
+  $('details-dialog').close();
+};
+$('details-dialog').oncancel = event => {
+  if (detailsSaving) event.preventDefault();
+  else actualIdCheck++;
+};
 $('details-form').onsubmit=async e=>{
   e.preventDefault();
-  const actualId=$('actual-level-id').value.trim(); if(actualId && !/^\d+$/.test(actualId)){alert('实际关卡数字 ID 只能填写数字。');return;}
+  if (detailsSaving) return;
+  let actualId=$('actual-level-id').value.trim(); if(actualId && !/^\d+$/.test(actualId)){alert('实际关卡数字 ID 只能填写数字。');return;}
   const isGuide=document.querySelector('input[name="guide"]:checked').value === '是';
   if (isGuide && !$('guide-note').reportValidity()) return;
+  actualIdCheck++;
+  detailsSaving = true;
+  const controls = [...$('details-form').elements].map(control => ({ control, disabled: control.disabled }));
+  for (const { control } of controls) control.disabled = true;
   try {
     const response=await fetch('/levels/api/levels',{cache:'no-store'}); if(!response.ok) throw Error(); const current=await response.json();
     if(JSON.stringify(current[detailsId])!==JSON.stringify(detailsEntry)) {alert('该关卡已发生变化，请关闭窗口后重新打开。');return;}
+    if (!confirmActualId(current, detailsId, actualId)) return;
+    actualId = $('actual-level-id').value.trim();
     const previous=typeof detailsEntry==='object' && detailsEntry ? detailsEntry : {};
     current[detailsId]={...previous,path:pathOf(detailsEntry),actualLevelId:actualId,levelSkill:$('level-skill').value.trim(),competitorLevel:$('competitor-level').value.trim(),levelTag:$('level-tag').value,actualDifficulty:$('actual-difficulty').value,mechanism:[...$('mechanism-options').querySelectorAll('input:checked')].map(x=>x.value),guide:document.querySelector('input[name="guide"]:checked').value,picture:document.querySelector('input[name="picture"]:checked').value,guideNote:isGuide ? $('guide-note').value : (previous.guideNote || '')};
     current[detailsId].levelNote=$('level-note').value.trim();
@@ -345,6 +458,10 @@ $('details-form').onsubmit=async e=>{
     const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'edit-info','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;} if(!saved.ok) throw Error();
     levels=current;updateOptions();render();$('details-dialog').close();$('toast').textContent='关卡信息已保存';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);
   } catch {alert('保存失败，请确认本地服务仍在运行。');}
+  finally {
+    detailsSaving = false;
+    for (const { control, disabled } of controls) control.disabled = disabled;
+  }
 };
 let feedbackId, feedbackEntry;
 function openFeedback(id,entry) {
@@ -481,6 +598,8 @@ function setEditing(value) {
   $('level-search-input').disabled=value; $('level-search').querySelector('button').disabled=value;
   $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('difficulty').disabled=value; $('level-type').disabled=value; $('reset').disabled=value; $('open').disabled=value;
   if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); }
+  if (value) { selectedMechanisms.clear(); $('mechanism-filter').open = false; }
+  updateMechanismFilter();
   render();
 }
 $('edit').onclick = async () => {
@@ -531,7 +650,7 @@ $('level-search-input').oninput = () => {
   $('level-search-input').setCustomValidity('');
   if (!$('level-search-input').value.trim() && levelSearch) { levelSearch=''; render(); }
 };
-$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); clearLevelRange(); render(); };
+$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; selectedMechanisms.clear(); updateMechanismFilter(); $('mechanism-filter').open=false; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); clearLevelRange(); render(); };
 fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render({ progressive: true })}).catch(()=>{render({ progressive: true }); alert('无法读取关卡数据，请刷新页面或重新登录。')});
 
 let historyRecords=[];

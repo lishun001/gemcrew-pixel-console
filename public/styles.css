@@ -99,7 +99,6 @@ h1, h2, p { margin: 0; }
 .filter-select:hover { border-color: #626e83; }
 .filter-select.is-active { color: var(--accent); border-color: #996c55; }
 .select-wrap { position: relative; min-width: 0; }
-.select-wrap svg { position: absolute; right: 8px; top: 10px; width: 14px; height: 14px; color: var(--muted); transform: rotate(90deg); pointer-events: none; }
 .filter-note { border-top: 1px solid var(--border); padding: 13px 14px; color: var(--muted); font-size: 11px; line-height: 1.6; }
 
 .gallery-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 39px; margin-bottom: 15px; }

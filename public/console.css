@@ -38,6 +38,17 @@ body {
   color: var(--text);
 }
 button, input, select, textarea { font: inherit; }
+select:not([multiple]):not([size]), .mechanism-filter > summary {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-inline-end: 36px;
+  background-image: linear-gradient(45deg, transparent 42%, var(--secondary) 42% 58%, transparent 58%),
+    linear-gradient(-45deg, transparent 42%, var(--secondary) 42% 58%, transparent 58%);
+  background-position: right 18px center, right 12px center;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+}
+select:disabled { opacity: .6; }
 button { cursor: pointer; }
 button:disabled { cursor: default; }
 a:focus-visible, button:focus-visible, input:focus-visible,

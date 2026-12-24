@@ -198,7 +198,7 @@ function filterRow(id, name) {
   const select = element('select', 'filter-select');
   const wrap = element('div', 'select-wrap');
   label.htmlFor = select.id = id;
-  wrap.append(select, icon('right'));
+  wrap.append(select);
   row.append(label, wrap);
   return { row, select };
 }
