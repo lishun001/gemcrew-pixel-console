@@ -515,6 +515,9 @@
 .modal-head h2 { margin-top: 3px; font-size: 17px; letter-spacing: -.02em; }
 .modal-head + p { margin-top: 16px; }
 .info-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.actual-id-status { margin: 6px 0 0; color: var(--secondary); font-size: 12px; line-height: 1.5; }
+.actual-id-status:empty { display: none; }
+.actual-id-message { margin: 18px 0; line-height: 1.7; overflow-wrap: anywhere; }
 .level-page .ua-production-control { display: inline-flex; align-items: center; gap: 8px; margin: 0; line-height: 20px; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .ua-production-control input { display: block; width: 16px; height: 16px; margin: 0; flex: none; }
 @media (max-width: 480px) {

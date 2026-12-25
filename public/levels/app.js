@@ -424,9 +424,11 @@ function setInfoSkillVisible(visible) {
 }
 $('info-skill-toggle').onclick = () => setInfoSkillVisible($('info-level-skill').hidden);
 let detailsId, detailsEntry;
-let actualIdCheck = 0, detailsSaving = false;
+let actualIdCheck = 0, actualIdTimer, actualIdResolve = null, detailsSaving = false;
 function openDetails(id, entry) {
-  actualIdCheck++;
+  actualIdCheck++; clearTimeout(actualIdTimer);
+  $('actual-level-id').setCustomValidity('');
+  $('actual-id-status').textContent = '';
   detailsId=id; detailsEntry=entry; const data=typeof entry==='object' && entry ? entry : {};
   $('level-tag').value=data.levelTag || ''; $('actual-difficulty').value=data.actualDifficulty || ''; $('level-skill').value=data.levelSkill || ''; $('competitor-level').value=data.competitorLevel || '';
   $('details-title').textContent=`第 ${id} 关信息录入`; $('actual-level-id').value=data.actualLevelId || '';
@@ -450,6 +452,10 @@ function openDetails(id, entry) {
   $('picture-description').value=data.pictureDescription || ''; updatePictureDescription();
   $('level-note').value=data.levelNote || '';
   $('details-dialog').showModal();
+  const oldConflict = actualIdConflict(levels, id, $('actual-level-id').value);
+  if ($('actual-level-id').value && oldConflict.conflicts.length) {
+    $('actual-id-status').textContent = `原有 ID 与第 ${oldConflict.conflicts.join('、')} 关重复；不修改 ID 时仍可保存其他信息。`;
+  }
 }
 function updateGuideNote() {
   const isGuide=document.querySelector('input[name="guide"]:checked').value === '是';
@@ -481,30 +487,63 @@ function actualIdConflict(data, id, value) {
   return { conflicts, available: String(available) };
 }
 
-function confirmActualId(data, id, value) {
-  if (!value) return true;
-  // Existing duplicate IDs may remain while other information is edited.
-  if (normalizedActualId(value) === normalizedActualId(data[id]?.actualLevelId)) return true;
+function finishActualIdPrompt(accepted) {
+  const resolve = actualIdResolve;
+  actualIdResolve = null;
+  $('actual-id-dialog').close();
+  resolve?.(accepted);
+}
+$('actual-id-use').onclick = () => finishActualIdPrompt(true);
+$('actual-id-cancel').onclick = $('actual-id-close').onclick = () => finishActualIdPrompt(false);
+$('actual-id-dialog').oncancel = event => { event.preventDefault(); finishActualIdPrompt(false); };
+async function confirmActualId(data, id, value) {
+  if (!value || normalizedActualId(value) === normalizedActualId(data[id]?.actualLevelId)) return true;
   const { conflicts, available } = actualIdConflict(data, id, value);
   if (!conflicts.length) return true;
-  const accepted = confirm(`实际关卡数字 ID ${value} 已被第 ${conflicts.join('、')} 关占用。\n推荐最小可用 ID：${available}。\n点击“确定”使用推荐 ID，点击“取消”返回修改。`);
-  if (accepted) $('actual-level-id').value = available;
-  else $('actual-level-id').focus();
+  $('actual-id-message').textContent = `实际关卡数字 ID ${value} 已被第 ${conflicts.join('、')} 关占用。推荐最小未占用 ID：${available}。`;
+  $('actual-id-use').textContent = `使用推荐 ID ${available}`;
+  $('actual-id-status').textContent = `ID ${value} 已被占用，推荐使用 ${available}。`;
+  $('actual-id-dialog').showModal();
+  const accepted = await new Promise(resolve => { actualIdResolve = resolve; });
+  if (accepted) {
+    $('actual-level-id').value = available;
+    $('actual-level-id').setCustomValidity('');
+    $('actual-id-status').textContent = `已填入推荐 ID ${available}，保存时将再次检查。`;
+  } else {
+    $('actual-level-id').setCustomValidity('该 ID 已被占用，请修改实际关卡 ID。');
+    $('actual-level-id').focus();
+  }
   return accepted;
 }
-
-$('actual-level-id').onchange = async () => {
-  const check = ++actualIdCheck, id = detailsId, value = $('actual-level-id').value.trim();
+async function checkActualIdInput(check, id, value) {
   if (detailsSaving || !/^\d+$/.test(value)) return;
   try {
     const response = await fetch('/levels/api/levels', { cache: 'no-store' });
     if (!response.ok) throw Error();
     const current = await response.json();
     if (check !== actualIdCheck || id !== detailsId || !$('details-dialog').open || $('actual-level-id').value.trim() !== value) return;
-    confirmActualId(current, id, value);
+    const valid = await confirmActualId(current, id, value);
+    if (valid && check === actualIdCheck && !$('actual-id-status').textContent) {
+      const existing = actualIdConflict(current, id, value).conflicts;
+      $('actual-id-status').textContent = existing.length
+        ? `原有 ID 与第 ${existing.join('、')} 关重复；不修改 ID 时仍可保存其他信息。`
+        : '该 ID 可用。';
+    }
   } catch {
-    // The save handler retries this check against the latest sequence.
+    if (check === actualIdCheck) $('actual-id-status').textContent = '暂时无法检查，保存时会重新校验。';
   }
+}
+$('actual-level-id').oninput = () => {
+  const check = ++actualIdCheck, id = detailsId, value = $('actual-level-id').value.trim();
+  clearTimeout(actualIdTimer);
+  $('actual-level-id').setCustomValidity('');
+  $('actual-id-status').textContent = value ? '正在检查 ID…' : '';
+  if (value && !/^\d+$/.test(value)) { $('actual-id-status').textContent = '实际关卡数字 ID 只能填写数字。'; return; }
+  if (!value) return;
+  actualIdTimer = setTimeout(() => {
+    $('actual-id-status').textContent = '';
+    checkActualIdInput(check, id, value);
+  }, 400);
 };
 $('details-close').onclick=$('details-cancel').onclick=()=>{
   if (detailsSaving) return;
@@ -521,20 +560,20 @@ $('details-form').onsubmit=async e=>{
   let actualId=$('actual-level-id').value.trim(); if(actualId && !/^\d+$/.test(actualId)){alert('实际关卡数字 ID 只能填写数字。');return;}
   const isGuide=document.querySelector('input[name="guide"]:checked').value === '是';
   if (isGuide && !$('guide-note').reportValidity()) return;
-  actualIdCheck++;
+  actualIdCheck++; clearTimeout(actualIdTimer);
   detailsSaving = true;
   const controls = [...$('details-form').elements].map(control => ({ control, disabled: control.disabled }));
   for (const { control } of controls) control.disabled = true;
   try {
     const response=await fetch('/levels/api/levels',{cache:'no-store'}); if(!response.ok) throw Error(); const current=await response.json();
     if(JSON.stringify(current[detailsId])!==JSON.stringify(detailsEntry)) {alert('该关卡已发生变化，请关闭窗口后重新打开。');return;}
-    if (!confirmActualId(current, detailsId, actualId)) return;
+    if (!await confirmActualId(current, detailsId, actualId)) return;
     actualId = $('actual-level-id').value.trim();
     const previous=typeof detailsEntry==='object' && detailsEntry ? detailsEntry : {};
     current[detailsId]={...previous,path:pathOf(detailsEntry),actualLevelId:actualId,levelSkill:$('level-skill').value.trim(),competitorLevel:$('competitor-level').value.trim(),levelTag:$('level-tag').value,actualDifficulty:$('actual-difficulty').value,mechanism:[...$('mechanism-options').querySelectorAll('input:checked')].map(x=>x.value),guide:document.querySelector('input[name="guide"]:checked').value,picture:document.querySelector('input[name="picture"]:checked').value,guideNote:isGuide ? $('guide-note').value : (previous.guideNote || '')};
     current[detailsId].levelNote=$('level-note').value.trim();
     current[detailsId].pictureDescription=$('picture-description').value.trim();
-    const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'edit-info','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;} if(!saved.ok) throw Error();
+    const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'edit-info','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;} if(!saved.ok) { const problem = await saved.json().catch(() => ({})); alert(problem.error || '保存失败，请重试。'); return; }
     levels=current;updateOptions();render();$('details-dialog').close();$('toast').textContent='关卡信息已保存';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);
   } catch {alert('保存失败，请确认本地服务仍在运行。');}
   finally {

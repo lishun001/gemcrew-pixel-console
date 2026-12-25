@@ -156,6 +156,28 @@ export function createLevelConsole({
       .map(id => ({ id, before: previous[id] ?? null, after: data[id] ?? null }));
     if (!changes.length) return;
 
+    if (request.headers['x-level-action'] === 'edit-info') {
+      const normalizeId = value => String(value ?? '').trim().replace(/^0+(?=\d)/, '');
+      for (const { id, before, after } of changes) {
+        const actualId = normalizeId(after?.actualLevelId);
+        if (!actualId || actualId === normalizeId(before?.actualLevelId)) continue;
+        if (!/^\d+$/.test(actualId)) throw httpError(400, '实际关卡数字 ID 只能填写数字。');
+        const used = new Set(), conflicts = [];
+        for (const [otherId, entry] of Object.entries(data)) {
+          if (otherId === id) continue;
+          const number = normalizeId(entry?.actualLevelId);
+          if (!/^\d+$/.test(number)) continue;
+          used.add(number);
+          if (number === actualId) conflicts.push(otherId);
+        }
+        if (conflicts.length) {
+          let available = 1;
+          while (used.has(String(available))) available++;
+          throw httpError(400, `实际关卡数字 ID ${actualId} 已被第 ${conflicts.join('、')} 关占用。推荐最小未占用 ID：${available}。请修改后重新保存。`);
+        }
+      }
+    }
+
     await backup('before-save');
     let historySize = 0;
     try {
