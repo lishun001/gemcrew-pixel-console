@@ -129,7 +129,11 @@ function render({ progressive = false } = {}) {
       wrap.prepend(img);
     } else { const placeholder = document.createElement('div'); placeholder.className = 'placeholder'; placeholder.innerHTML = '<b>＋</b>暂未配置图片'; wrap.prepend(placeholder); if (!editing) { wrap.classList.add('empty-entry'); wrap.setAttribute('role','button'); wrap.setAttribute('tabindex','0'); wrap.setAttribute('aria-label',`为第 ${i} 关录入图片`); wrap.onclick=()=>openEditor(i); wrap.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openEditor(i);}}; } }
     const body = document.createElement('div'); body.className = 'card-body';
-    const title = document.createElement('div'); title.className = 'card-title'; const label = document.createElement('div'); label.textContent = `第 ${i} 关${path && !hasLevelInfo(entry) ? '（未制作）' : ''}`; if (path) label.classList.add(hasLevelInfo(entry) ? 'level-filled' : 'level-unfilled'); if (path && !editing) { label.classList.add('level-link'); label.setAttribute('role','button'); label.tabIndex=0; label.setAttribute('aria-label', `录入第 ${i} 关信息`); label.ondblclick = () => openDetails(i,entry); label.onkeydown = e => { if (e.key==='Enter' || e.key===' ') {e.preventDefault(); openDetails(i,entry);} }; } if (path) { const info = document.createElement('button'); info.type='button'; info.className='info-button'; info.textContent='ⓘ'; info.setAttribute('aria-label', `查看第 ${i} 关信息`); info.onclick = e => { e.stopPropagation(); openInfo(i, entry); }; title.append(info); } const details = document.createElement('div'); details.className='card-details'; if(path){ const cells=document.createElement('span');cells.textContent=m.cells ? `${m.cells} 格` : '格数未知';details.append(cells); const difficulty=typeof entry==='object' && entry ? entry.actualDifficulty : ''; const difficultyNames={'无卡点':'easy','微难':'mild','困难':'hard','超级难':'super','变态难':'extreme'}; if(difficulty){const badge=document.createElement('span');badge.className='difficulty-badge difficulty-'+(difficultyNames[difficulty] || 'unknown');badge.textContent=difficulty;details.append(badge);} const color=document.createElement('span');color.textContent=m.color ? `${m.color} 色` : '颜色未知';details.append(color); } title.prepend(label); body.append(title, details);
+    const title = document.createElement('div'); title.className = 'card-title'; const label = document.createElement('div'); label.textContent = `第 ${i} 关${path && !hasLevelInfo(entry) ? '（未制作）' : ''}`; if (path) label.classList.add(hasLevelInfo(entry) ? 'level-filled' : 'level-unfilled'); if (path && !editing) { label.classList.add('level-link'); label.setAttribute('role','button'); label.tabIndex=0; label.setAttribute('aria-label', `录入第 ${i} 关信息`); label.ondblclick = () => openDetails(i,entry); label.onkeydown = e => { if (e.key==='Enter' || e.key===' ') {e.preventDefault(); openDetails(i,entry);} }; } if (path) { if (entry?.uaProduced === true) {
+      const ua = document.createElement('button'); ua.type = 'button'; ua.className = 'ua-complete-button'; ua.textContent = 'UA ✓';
+      ua.setAttribute('aria-label', `第 ${i} 关 UA素材已制作，查看信息`); ua.title = 'UA素材已制作';
+      ua.onclick = event => { event.stopPropagation(); openInfo(i, entry); }; title.append(ua);
+    } const info = document.createElement('button'); info.type='button'; info.className='info-button'; info.textContent='ⓘ'; info.setAttribute('aria-label', `查看第 ${i} 关信息`); info.onclick = e => { e.stopPropagation(); openInfo(i, entry); }; title.append(info); } const details = document.createElement('div'); details.className='card-details'; if(path){ const cells=document.createElement('span');cells.textContent=m.cells ? `${m.cells} 格` : '格数未知';details.append(cells); const difficulty=typeof entry==='object' && entry ? entry.actualDifficulty : ''; const difficultyNames={'无卡点':'easy','微难':'mild','困难':'hard','超级难':'super','变态难':'extreme'}; if(difficulty){const badge=document.createElement('span');badge.className='difficulty-badge difficulty-'+(difficultyNames[difficulty] || 'unknown');badge.textContent=difficulty;details.append(badge);} const color=document.createElement('span');color.textContent=m.color ? `${m.color} 色` : '颜色未知';details.append(color); } title.prepend(label); body.append(title, details);
     if (path && entry?.guide === '是') {
       const guide = document.createElement('span');
       guide.className = 'guide-badge';
@@ -322,9 +326,12 @@ $('image-preview-dialog').onclose = () => {
   drawPreviewRegion();
   $('image-preview').removeAttribute('src');
 };
-let infoId = null, infoEntry = null;
+let infoId = null, infoEntry = null, uaSaving = false;
 function openInfo(id, entry) {
   infoId=id; infoEntry=entry; const path=pathOf(entry), m=meta(path), data=typeof entry==='object' && entry ? entry : {};
+  $('info-ua-produced').checked = data.uaProduced === true;
+  $('info-ua-produced').disabled = editing || uaSaving;
+  $('info-ua-produced').title = editing ? '请退出编辑模式后修改 UA素材制作状态' : '';
   $('info-image-note-wrap').hidden=!data.imageNote; $('info-image-note').textContent=data.imageNote || ''; $('info-level-tag').replaceChildren(); if(data.levelTag){const badge=document.createElement('span');badge.className='level-tag level-tag-'+data.levelTag.replace(/ /g,'-');badge.textContent=data.levelTag;$('info-level-tag').append(badge);} else $('info-level-tag').textContent='未填写'; $('info-actual-difficulty').textContent=data.actualDifficulty || '未填写';
   $('info-level-skill').textContent=data.levelSkill || '未填写'; $('info-competitor-level').textContent=data.competitorLevel || '未填写';
   setInfoSkillVisible(false);
@@ -339,7 +346,42 @@ function openInfo(id, entry) {
   selectedMechanisms.forEach(name=>{const tag=document.createElement('span');tag.className='mechanism-tag';tag.textContent=name; const index=mechanisms.indexOf(name); const hue=index>=0 ? Math.round(index*360/15) : [...name].reduce((sum,c)=>sum+c.codePointAt(0),0)%360;tag.style.backgroundColor=`hsl(${hue} 34% 24%)`;tag.style.color=`hsl(${hue} 72% 82%)`; $('info-mechanism').append(tag);}); $('info-guide').textContent=data.guide || '未填写'; $('info-picture').textContent=data.picture || '未填写'; $('info-guide').classList.toggle('guide-yes',data.guide==='是'); $('info-picture').classList.toggle('picture-yes',data.picture==='是'); $('info-guide-note-wrap').hidden=data.guide!=='是'; $('info-guide-note').textContent=data.guideNote || '未填写';
   $('info-dialog').showModal();
 }
-$('info-close').onclick = $('info-cancel').onclick = () => $('info-dialog').close();
+$('info-close').onclick = $('info-cancel').onclick = () => { if (!uaSaving) $('info-dialog').close(); };
+$('info-dialog').oncancel = event => { if (uaSaving) event.preventDefault(); };
+$('info-ua-produced').onchange = async () => {
+  if (uaSaving || editing) return;
+  const input = $('info-ua-produced'), checked = input.checked, id = infoId, entry = infoEntry;
+  uaSaving = true;
+  input.disabled = $('info-close').disabled = $('info-cancel').disabled = true;
+  let success = false;
+  try {
+    const response = await fetch('/levels/api/levels', { cache: 'no-store' });
+    if (!response.ok) throw Error();
+    const current = await response.json();
+    if (JSON.stringify(current[id]) !== JSON.stringify(entry)) {
+      alert('该关卡已发生变化，请关闭窗口后重新打开；如仍有提示，请刷新页面。');
+      return;
+    }
+    current[id] = { ...(typeof entry === 'object' && entry ? entry : {}), path: pathOf(entry), uaProduced: checked };
+    const saved = await fetch('/levels/api/levels', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Level-Action': 'ua-production', 'If-Match': response.headers.get('ETag') },
+      body: JSON.stringify(current),
+    });
+    if (saved.status === 409) { alert('其他人刚刚修改了数据，请刷新页面后重试。'); return; }
+    if (!saved.ok) throw Error();
+    levels = current; infoEntry = current[id]; success = true;
+    updateOptions(); render();
+    $('toast').textContent = checked ? '已标记 UA素材制作完成' : '已取消 UA素材制作标记';
+    $('toast').style.display = 'block'; setTimeout(() => $('toast').style.display = 'none', 2500);
+  } catch { alert('保存失败，请确认服务仍在运行后重试。'); }
+  finally {
+    if (!success) input.checked = entry?.uaProduced === true;
+    uaSaving = false;
+    input.disabled = editing;
+    $('info-close').disabled = $('info-cancel').disabled = false;
+  }
+};
 function setInfoSkillVisible(visible) {
   $('info-level-skill').hidden = !visible;
   $('info-skill-hidden').hidden = visible;
@@ -388,27 +430,33 @@ function updatePictureDescription() {
 }
 document.querySelectorAll('input[name="picture"]').forEach(input=>input.addEventListener('change',updatePictureDescription));
 document.querySelectorAll('input[name=\"guide\"]').forEach(input=>input.addEventListener('change',updateGuideNote));
+function normalizedActualId(value) {
+  return String(value ?? '').trim().replace(/^0+(?=\d)/, '');
+}
 function actualIdConflict(data, id, value) {
-  const normalized = value.replace(/^0+(?=\d)/, '');
+  const normalized = normalizedActualId(value);
   const used = new Set(), conflicts = [];
   for (const [key, entry] of Object.entries(data)) {
     if (String(key) === String(id)) continue;
     const actualId = String(entry?.actualLevelId ?? '').trim();
     if (!/^\d+$/.test(actualId)) continue;
-    const number = actualId.replace(/^0+(?=\d)/, '');
+    const number = normalizedActualId(actualId);
     used.add(number);
     if (number === normalized) conflicts.push(key);
   }
   let available = 1;
   while (used.has(String(available))) available++;
+  conflicts.sort((a, b) => Number(a) - Number(b));
   return { conflicts, available: String(available) };
 }
 
 function confirmActualId(data, id, value) {
   if (!value) return true;
+  // Existing duplicate IDs may remain while other information is edited.
+  if (normalizedActualId(value) === normalizedActualId(data[id]?.actualLevelId)) return true;
   const { conflicts, available } = actualIdConflict(data, id, value);
   if (!conflicts.length) return true;
-  const accepted = confirm(`实际关卡数字 ID ${value} 重复，已被第 ${conflicts.join('、')} 关使用。是否应用当前最小未占用 ID ${available}？`);
+  const accepted = confirm(`实际关卡数字 ID ${value} 已被第 ${conflicts.join('、')} 关占用。\n推荐最小可用 ID：${available}。\n点击“确定”使用推荐 ID，点击“取消”返回修改。`);
   if (accepted) $('actual-level-id').value = available;
   else $('actual-level-id').focus();
   return accepted;
@@ -654,7 +702,7 @@ $('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planni
 fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render({ progressive: true })}).catch(()=>{render({ progressive: true }); alert('无法读取关卡数据，请刷新页面或重新登录。')});
 
 let historyRecords=[];
-const historyNames={'single-entry':'单条录入或覆盖','csv-import':'CSV 批量导入','edit-info':'修改关卡信息','level-feedback':'提交关卡反馈','compare-review':'1v1关卡确认','planner-review':'策划确认','image-note':'修改图片备注','reorder-delete':'排序或删除','save':'保存关卡'};
+const historyNames={'ua-production':'修改 UA素材制作状态','single-entry':'单条录入或覆盖','csv-import':'CSV 批量导入','edit-info':'修改关卡信息','level-feedback':'提交关卡反馈','compare-review':'1v1关卡确认','planner-review':'策划确认','image-note':'修改图片备注','reorder-delete':'排序或删除','save':'保存关卡'};
 $('history-open').onclick=async()=>{
   $('history-list').textContent='正在加载…'; $('history-dialog').showModal();
   try {const response=await fetch('/levels/api/history',{cache:'no-store'});if(!response.ok) throw Error();historyRecords=await response.json();$('history-count').textContent=`${historyRecords.length} 条记录`; $('history-list').replaceChildren();

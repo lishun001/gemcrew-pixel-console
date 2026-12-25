@@ -366,11 +366,13 @@
 .clean-mode[aria-pressed="true"] { color: var(--accent); background: #382b2c; border-color: #805e4e; }
 .info-button { display: inline-grid; flex: none; place-items: center; width: 22px; height: 22px; padding: 0; }
 .info-button:hover { color: var(--accent); }
+.ua-complete-button { flex: none; min-height: 22px; padding: 2px 5px; color: var(--green); background: var(--raised); border: 1px solid var(--border); border-radius: 6px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.ua-complete-button:hover { border-color: var(--green); }
 .feedback-button { position: relative; width: 100%; min-height: 32px; padding: 4px 8px; margin-top: auto; }
 .feedback-dot { position: absolute; top: -4px; right: -4px; width: 9px; height: 9px; border-radius: 50%; background: var(--danger); }
 .delete-card { position: absolute; top: 7px; right: 7px; z-index: 1; padding: 5px 8px; color: var(--danger); }
 .image-note-preview { margin: 8px 0 0; color: var(--secondary); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.clean-view :is(.level-image-status, .info-button, .card-details, .feedback-button, .delete-card, .image-note-button, .image-note-preview) { display: none; }
+.clean-view :is(.level-image-status, .info-button, .ua-complete-button, .card-details, .feedback-button, .delete-card, .image-note-button, .image-note-preview) { display: none; }
 .no-results { padding: 48px 16px; color: var(--secondary); background: var(--surface); border: 1px dashed var(--border-hover); border-radius: var(--panel-radius); text-align: center; font-size: 13px; }
 
 .compare-grid { grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); }
@@ -512,6 +514,13 @@
 .modal-head { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
 .modal-head h2 { margin-top: 3px; font-size: 17px; letter-spacing: -.02em; }
 .modal-head + p { margin-top: 16px; }
+.info-header-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.ua-production-control { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.ua-production-control input { width: 16px; height: 16px; margin: 0; flex: none; }
+@media (max-width: 480px) {
+  #info-form > .modal-head { flex-wrap: wrap; }
+  .info-header-actions { margin-left: auto; }
+}
 .close {
   flex: none;
   width: 30px;
