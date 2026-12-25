@@ -23,12 +23,12 @@ export function createActionGuard() {
       const token = request.headers['x-gemcrew-action'];
       const permit = permits.get(token);
       if (!permit || permit.session !== request.headers.cookie) {
-        throw httpError(428, '操作未提交或已过期，请刷新页面后手动重试。');
+        throw httpError(428, '页面操作凭证缺失或已失效，本次操作未执行。请保留未保存内容，刷新页面后重试。');
       }
       permits.delete(token);
       request.headers[guardKey] = () => {
         if (Date.now() >= permit.expires || request.aborted || response.destroyed) {
-          throw httpError(408, '网络连接不佳，本次操作已过期并取消，请手动重试。');
+          throw httpError(408, '本次操作等待超时或连接已关闭，已取消，请手动重试。');
         }
       };
       assertActionActive(request);

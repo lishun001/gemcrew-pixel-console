@@ -3,6 +3,29 @@ const timeoutMs = 5000;
 const inFlight = new Set();
 let activeAction = null;
 
+class RequestFailure extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function checkResponse(response, body) {
+  if (![401, 403, 408, 428, 500, 502, 503, 504].includes(response.status)) return;
+  const problem = await (body === undefined ? response.clone() : new Response(body)).json().catch(() => ({}));
+  const messages = {
+    401: '登录已失效，请保留未保存内容，刷新页面并重新登录后重试。',
+    403: '服务器拒绝了本次请求，请确认通过正确的控制台地址访问。',
+    408: '本次操作等待超时，已取消，请手动重试。',
+    428: '页面操作凭证缺失或已失效，本次操作未执行。请保留未保存内容，刷新页面后重试。',
+    500: '服务器处理请求失败（HTTP 500），请联系管理员检查服务。',
+    502: '服务器网关暂不可用（HTTP 502），请稍后手动重试。',
+    503: problem.error || '服务暂不可用（HTTP 503），请稍后手动重试。',
+    504: '服务器网关等待超时（HTTP 504），请刷新确认结果后再操作。',
+  };
+  throw new RequestFailure(messages[response.status], response.status);
+}
+
 export function performNetworkAction(callback) {
   if (activeAction) {
     networkNotice('上一次操作尚未完成，本次点击已忽略，不会排队执行。');
@@ -71,7 +94,8 @@ export async function guardedFetch(input, options = {}) {
       const permit = await nativeFetch('/api/action-permit', {
         cache: 'no-store', headers: { 'X-GemCrew-Console': '1' }, signal,
       });
-      if (!permit.ok) throw new Error('无法开始操作');
+      await checkResponse(permit);
+      if (!permit.ok) throw new RequestFailure(`无法开始操作（HTTP ${permit.status}），请手动重试。`, permit.status);
       const { token } = await permit.json();
       signal.throwIfAborted();
       headers.set('X-GemCrew-Action', token);
@@ -81,16 +105,18 @@ export async function guardedFetch(input, options = {}) {
     // old action later when a stalled JSON response finally arrives.
     const body = await response.arrayBuffer();
     signal.throwIfAborted();
-    if ([408, 428, 502, 503, 504].includes(response.status)) throw new Error('请求未能及时完成');
+    await checkResponse(response, body);
     return new Response([204, 205, 304].includes(response.status) ? null : body, {
       status: response.status, statusText: response.statusText, headers: response.headers,
     });
   } catch (error) {
     if (options.signal?.aborted && !controller.signal.aborted) throw error;
     if (action) action.failed = true;
-    const message = mutation
-      ? '网络连接不佳，本次操作已停止，不会自动重试。若已提交保存，请刷新确认结果后再操作。'
-      : '网络连接不佳，本次操作未完成，已停止等待，请手动重试。';
+    const message = error instanceof RequestFailure ? error.message : !navigator.onLine
+      ? '浏览器当前处于离线状态，本次操作已停止，请恢复网络后手动重试。'
+      : mutation
+        ? '请求超时或连接中断，本次操作已停止，不会自动重试。若已提交保存，请刷新确认结果后再操作。'
+        : '请求超时或连接中断，已停止等待，请手动重试。';
     networkNotice(message);
     throw new Error(message, { cause: error });
   } finally {

@@ -1,4 +1,4 @@
-import { guardedFetch as fetch, performNetworkAction } from './network-guard.js?v=network1';
+import { guardedFetch as fetch, performNetworkAction } from './network-guard.js?v=network2';
 const byId = id => document.getElementById(id);
 const grid = byId('asset-grid');
 const filters = byId('filter-fields');

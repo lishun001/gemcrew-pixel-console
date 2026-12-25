@@ -1,4 +1,4 @@
-import { guardedFetch as fetch, networkNotice } from '../network-guard.js?v=network1';
+import { guardedFetch as fetch, networkNotice } from '../network-guard.js?v=network2';
 import { renderCards } from './render-cards.js';
 import { checkGuideInversions, mechanisms, guideProps } from './guide-inversions.js?v=guide-boxes1';
 
@@ -642,7 +642,7 @@ $('details-form').onsubmit=async e=>{
     current[detailsId].pictureDescription=$('picture-description').value.trim();
     const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'edit-info','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;} if(!saved.ok) { const problem = await saved.json().catch(() => ({})); alert(problem.error || '保存失败，请重试。'); return; }
     levels=current;updateOptions();render();$('details-dialog').close();$('toast').textContent='关卡信息已保存';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);
-  } catch {alert('保存失败，请确认本地服务仍在运行。');}
+  } catch (error) {alert(error.message || '保存失败，请手动重试。');}
   finally {
     detailsSaving = false;
     for (const { control, disabled } of controls) control.disabled = disabled;
@@ -683,7 +683,7 @@ $('planner-form').onsubmit=async e=>{
     const entry={...current[feedbackId]}, history=[...entry.feedback]; history[plannerIndex]={...history[plannerIndex],review:{note:$('planner-note').value.trim(),status:status.value,time:new Date().toISOString()}};entry.feedback=history;current[feedbackId]=entry;
     const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'planner-review','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;}if(!saved.ok)throw Error();
     levels=current;feedbackEntry=entry;updatePendingFeedback();render();closePlanner();
-  }catch{alert('保存失败，请确认本地服务仍在运行。');}
+  }catch(error){alert(error.message || '保存失败，请手动重试。');}
 };
 $('feedback-form').onsubmit=async e=>{
   e.preventDefault(); const comment=$('feedback-comment').value.trim(); if(Array.from(comment).length>50){alert('评论最多 50 字。');return;}
@@ -694,7 +694,7 @@ $('feedback-form').onsubmit=async e=>{
     current[feedbackId]={...previous,path:pathOf(feedbackEntry),feedback:[...history,{comment,time:new Date().toISOString()}]};
     const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'level-feedback','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;}if(!saved.ok)throw Error();
     levels=current;updateOptions();render();$('feedback-dialog').close();$('toast').textContent='关卡反馈已提交';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);
-  }catch{alert('提交失败，请确认本地服务仍在运行。');}
+  }catch(error){alert(error.message || '提交失败，请手动重试。');}
 };
 let imageNoteId, imageNoteEntry;
 function openImageNote(id, entry) {
@@ -711,7 +711,7 @@ $('image-note-form').onsubmit=async e=>{
     const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'image-note','If-Match':response.headers.get('ETag')},body:JSON.stringify(current)});
     if(saved.status===409){alert('其他人刚刚修改了数据，请刷新页面后重试。');return;} if(!saved.ok)throw Error();
     levels=current;updateOptions();render();$('image-note-dialog').close();$('toast').textContent='图片备注已保存';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);
-  } catch {alert('保存失败，请确认本地服务仍在运行。');}
+  } catch (error) {alert(error.message || '保存失败，请手动重试。');}
 };
 function firstFree() { for (let i=1; i<=1500; i++) if (!pathOf(levels[i])) return i; return ''; }
 function openEditor(id = null) { $('level-id').value = id === null ? firstFree() : id; $('image-path').value = ''; $('csv-file').value = ''; document.querySelector('.import-section').hidden = id !== null; $('editor').showModal(); }
@@ -742,7 +742,7 @@ async function saveEntries(entries, allowOverwrite = false) {
     const res = await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':allowOverwrite ? 'single-entry' : 'csv-import','If-Match':read.headers.get('ETag')},body:JSON.stringify(next)});
     if (res.status===409) { alert('其他人刚刚修改了数据，请刷新页面后重试。'); return false; } if (!res.ok) throw Error('保存失败');
     levels=next; updateOptions(); render(); $('editor').close(); $('toast').textContent=`已保存 ${entries.length} 个关卡`; $('toast').style.display='block'; setTimeout(()=>$('toast').style.display='none',2500); return true;
-  } catch { alert('保存失败，请确认本地服务仍在运行。'); return false; }
+  } catch (error) { alert(error.message || '保存失败，请手动重试。'); return false; }
 }
 $('form').onsubmit = async e => {
   e.preventDefault(); const id = Number($('level-id').value), path = $('image-path').value.trim();
@@ -789,7 +789,7 @@ function setEditing(value) {
 }
 $('edit').onclick = async () => {
   try { const res=await fetch('/levels/api/levels',{cache:'no-store'}); if(!res.ok) throw Error(); levels=await res.json(); editSnapshot=JSON.stringify(levels); draft=Array.from({length:1500},(_,i)=>levels[i+1] || ''); setEditing(true); }
-  catch { alert('无法读取关卡，请确认本地服务仍在运行。'); }
+  catch (error) { alert(error.message || '无法读取关卡，请手动重试。'); }
 };
 $('swap-levels').onclick = () => {
   if (!editing) return;
@@ -818,7 +818,7 @@ $('edit-cancel').onclick = () => { if(confirm('放弃本次拖动、删除和关
 $('edit-done').onclick = async () => {
   const next={}; draft.forEach((path,i)=>{if(path) next[i+1]=path;});
   try { const check=await fetch('/levels/api/levels',{cache:'no-store'}); if(!check.ok) throw Error(); if(JSON.stringify(await check.json()) !== editSnapshot) { alert('关卡数据已在其他页面发生变化，请取消编辑并重新打开，以免覆盖其他修改。'); return; } const res=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'reorder-delete','If-Match':check.headers.get('ETag')},body:JSON.stringify(next)}); if(res.status===409){alert('其他人刚刚修改了数据，请取消编辑并重新打开。');return;} if(!res.ok) throw Error(); levels=next; updateOptions(); setEditing(false); $('toast').textContent='关卡顺序已保存'; $('toast').style.display='block'; setTimeout(()=>$('toast').style.display='none',2500); }
-  catch { alert('保存失败，请确认本地服务仍在运行后重试。'); }
+  catch (error) { alert(error.message || '保存失败，请手动重试。'); }
 };
 $('colors').onchange = $('mode').onchange = $('planning').onchange = $('difficulty').onchange = $('level-type').onchange = $('ua-filter').onchange = render;
 $('level-search').onsubmit = event => {
