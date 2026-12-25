@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { isIPv4 } from 'node:net';
 import { constants } from 'node:fs';
-import { open, opendir, readdir, realpath, readFile, stat, lstat, mkdtemp, rm, writeFile, rename } from 'node:fs/promises';
+import { open, readdir, realpath, readFile, stat, lstat, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir, homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -12,7 +12,10 @@ import { pipeline } from 'node:stream/promises';
 import { redirect } from './http.mjs';
 import { createLevelConsole, levelRecordPaths } from './levels.mjs';
 import { createSiteAuth } from './site-auth.mjs';
-import { createActionGuard, assertActionActive } from './action-guard.mjs';
+import { createActionGuard } from './action-guard.mjs';
+import { createAssetRecords, feedbackLimits } from './asset-records.mjs';
+import { createStorageUsage } from './storage-usage.mjs';
+import { consoleTabs, publicFiles, consoleNavigation } from './site-pages.mjs';
 const actionGuard = createActionGuard();
 
 const port = Number(process.env.PORT ?? 4173);
@@ -39,12 +42,9 @@ const volumesFolder = lanRoot || (linuxNasMountPoint ? path.dirname(linuxNasMoun
 const publicFolder = fileURLToPath(new URL('./public/', import.meta.url));
 const usageFile = fileURLToPath(new URL('./used-assets.json', import.meta.url));
 const feedbackFile = fileURLToPath(new URL('./asset-feedback.json', import.meta.url));
-const feedbackLimits = new Map([['unusable', 30], ['revision', 50]]);
 const collator = new Intl.Collator('zh-CN', { numeric: true });
 const runCommand = promisify(execFile);
 const scans = new Map();
-let usageWrites = Promise.resolve();
-let feedbackWrites = Promise.resolve();
 let linuxNasConnection;
 
 const imageTypes = new Map(Object.entries({
@@ -57,31 +57,6 @@ const macImageTypes = new Set([
   '.tif', '.tiff', '.psd', '.heic', '.heif', '.tga', '.icns', '.jxl',
   '.jp2', '.dds', '.exr', '.dng',
 ]);
-const consoleTabs = new Map([
-  ['/', '像素素材库'],
-  ['/levels/', '关卡管理'],
-  ['/levels/competitor.html', '竞品关卡'],
-  ['/levels/art-requests.html', '美术需求'],
-]);
-const publicFiles = new Map([
-  ['/', ['index.html', 'text/html; charset=utf-8']],
-  ['/console.css', ['console.css', 'text/css; charset=utf-8']],
-  ['/network-guard.js', ['network-guard.js', 'text/javascript; charset=utf-8']],
-  ['/storage-usage.js', ['storage-usage.js', 'text/javascript; charset=utf-8']],
-  ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
-  ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
-  ['/levels/', ['levels/index.html', 'text/html; charset=utf-8']],
-  ['/levels/competitor.html', ['levels/competitor.html', 'text/html; charset=utf-8']],
-  ['/levels/art-requests.html', ['levels/art-requests.html', 'text/html; charset=utf-8']],
-  ['/levels/style.css', ['levels/style.css', 'text/css; charset=utf-8']],
-  ['/levels/render-cards.js', ['levels/render-cards.js', 'text/javascript; charset=utf-8']],
-  ['/levels/guide-inversions.js', ['levels/guide-inversions.js', 'text/javascript; charset=utf-8']],
-  ['/levels/app.js', ['levels/app.js', 'text/javascript; charset=utf-8']],
-  ['/levels/competitor.js', ['levels/competitor.js', 'text/javascript; charset=utf-8']],
-  ['/levels/art-requests.js', ['levels/art-requests.js', 'text/javascript; charset=utf-8']],
-  ['/levels/' + encodeURIComponent('关卡导入模板.csv'), ['levels/关卡导入模板.csv', 'text/csv; charset=utf-8']],
-]);
-
 const levelDataDirectory = process.env.LEVEL_DATA_DIR ?
   path.resolve(process.env.LEVEL_DATA_DIR) : fileURLToPath(new URL('./level-data/', import.meta.url));
 const { levelsFile, historyFile, backupDirectory } = levelRecordPaths(levelDataDirectory);
@@ -93,39 +68,15 @@ const recordFiles = new Map([
   ['美术需求', path.join(levelDataDirectory, 'art-requests.json')],
 ]);
 const siteAuth = createSiteAuth(path.join(levelDataDirectory, 'password.sha256'), consoleTabs);
+const readStorageUsage = createStorageUsage({ recordFiles, backupDirectory });
+const { readUsage, saveUsage, readFeedback, validComment, visibleFeedback, updateFeedbackRecords,
+  reconcileRevision, saveFeedback, waitForUsage, waitForFeedback } = createAssetRecords({
+  usageFile, feedbackFile, imageWriteTime,
+});
 
 function sendJson(response, status, data) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
   response.end(JSON.stringify(data));
-}
-
-async function recordFileBytes(filename) {
-  try {
-    const info = await lstat(filename);
-    return info.isFile() ? info.size : 0;
-  } catch (error) {
-    if (error.code === 'ENOENT') return 0;
-    throw error;
-  }
-}
-
-async function readStorageUsage() {
-  const backups = await readdir(backupDirectory, { withFileTypes: true }).catch(error => {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  });
-  let backupBytes = 0;
-  for (const entry of backups) {
-    if (entry.isFile() && entry.name.endsWith('.zip')) {
-      backupBytes += await recordFileBytes(path.join(backupDirectory, entry.name));
-    }
-  }
-  const records = await Promise.all([...recordFiles].map(async ([label, filename]) => ({
-    label,
-    bytes: await recordFileBytes(filename),
-  })));
-  records.push({ label: '关卡备份', bytes: backupBytes });
-  return { totalBytes: records.reduce((total, record) => total + record.bytes, 0), records };
 }
 
 const levelMountPoint = linuxNasMountPoint || '/Volumes/ArtPuzzle';
@@ -141,35 +92,6 @@ const handleLevels = createLevelConsole({
   isWithin,
   sendJson,
 });
-
-function consoleNavigation(current) {
-  const links = [...consoleTabs].map(([href, label]) =>
-    `<a href="${href}"${href === current ? ' aria-current="page"' : ''}>${label}</a>`).join('\n');
-  return `<header class="console-bar">
-    <div class="console-bar-inner">
-      <a class="console-brand" href="/">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M10 2h4v4h4v4h4v4h-4v4h-4v4h-4v-4H6v-4H2v-4h4V6h4z"/>
-        </svg>
-        GemCrew
-      </a>
-      <nav class="console-nav" aria-label="控制台功能">
-        ${links}
-      </nav>
-      <details class="storage-usage" id="storage-usage">
-        <summary class="button">
-          <span>记录空间</span>
-          <span class="storage-usage-size" id="storage-usage-total">—</span>
-        </summary>
-        <div class="storage-usage-panel">
-          <p id="storage-usage-status" class="storage-usage-status" role="status">正在读取记录文件大小…</p>
-          <dl id="storage-usage-records" class="storage-usage-records" hidden></dl>
-        </div>
-      </details>
-    </div>
-  </header>
-  <script type="module" src="/storage-usage.js"></script>`;
-}
 
 function isWithin(root, item) {
   const relative = path.relative(root, item);
@@ -343,141 +265,11 @@ async function handleNas(request, response, url) {
   return sendJson(response, 202, { address: target.address, folder: null });
 }
 
-async function readUsage() {
-  try {
-    const paths = JSON.parse(await readFile(usageFile, 'utf8'));
-    if (Array.isArray(paths) && paths.every(value => typeof value === 'string' && path.isAbsolute(value))) {
-      return new Set(paths);
-    }
-  } catch (error) {
-    if (error.code === 'ENOENT') return new Set();
-  }
-  throw Object.assign(new Error('无法读取已使用记录，请检查项目中的 used-assets.json。'), { status: 500 });
-}
-
-async function writeRecords(file, data, errorMessage, request) {
-  const temporaryFile = file + '.' + randomUUID() + '.tmp';
-  try {
-    await writeFile(temporaryFile, JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-    assertActionActive(request);
-    await rename(temporaryFile, file);
-  } catch (error) {
-    if (error.status) throw error;
-    throw Object.assign(new Error(errorMessage), { status: 500 });
-  } finally {
-    await rm(temporaryFile, { force: true }).catch(() => {});
-  }
-}
-
-function saveUsage(absolutePath, used, request) {
-  const write = usageWrites.then(async () => {
-    assertActionActive(request);
-    const paths = await readUsage();
-    if (paths.has(absolutePath) === used) return;
-    if (used) paths.add(absolutePath);
-    else paths.delete(absolutePath);
-
-    await writeRecords(usageFile, [...paths].sort(), '无法保存已使用记录，请检查项目目录的写入权限。', request);
-  });
-  // 保存失败时，后续请求仍可继续尝试。
-  usageWrites = write.catch(() => {});
-  return write;
-}
-
-function validComment(type, comment) {
-  return feedbackLimits.has(type) && typeof comment === 'string' &&
-    Array.from(comment).length <= feedbackLimits.get(type);
-}
-
-function validFeedbackField(type, value) {
-  if (type === 'revisionBaseline') return typeof value === 'string' && /^-?\d+$/.test(value);
-  if (type === 'revisionHistory') {
-    return Array.isArray(value) && value.every(entry => entry && validComment('revision', entry.comment) &&
-      typeof entry.completedAt === 'string' && Number.isFinite(Date.parse(entry.completedAt)));
-  }
-  return validComment(type, value);
-}
-
-async function readFeedback() {
-  try {
-    const data = JSON.parse(await readFile(feedbackFile, 'utf8'));
-    if (data && typeof data === 'object' && !Array.isArray(data)) {
-      const entries = Object.entries(data);
-      if (entries.every(([asset, record]) => path.isAbsolute(asset) &&
-          record && typeof record === 'object' && !Array.isArray(record) &&
-          Object.entries(record).every(([type, value]) => validFeedbackField(type, value)))) {
-        return new Map(entries);
-      }
-    }
-  } catch (error) {
-    if (error.code === 'ENOENT') return new Map();
-  }
-  throw Object.assign(new Error('无法读取图片反馈，请检查项目中的 asset-feedback.json。'), { status: 500 });
-}
-
-function visibleFeedback(feedback = {}) {
-  const { revisionBaseline, ...visible } = feedback;
-  return visible;
-}
-
-function updateFeedbackRecords(update, request) {
-  const write = feedbackWrites.then(async () => {
-    assertActionActive(request);
-    const records = await readFeedback();
-    if (await update(records)) {
-      await writeRecords(feedbackFile, Object.fromEntries(records), '无法保存图片反馈，请检查项目目录的写入权限。', request);
-    }
-    return records;
-  });
-  feedbackWrites = write.catch(() => {});
-  return write;
-}
-
 async function imageWriteTime(absolutePath) {
   if (lanRoot) checkLanScope(await realpath(absolutePath));
   const info = await lstat(absolutePath, { bigint: true });
   if (!info.isFile()) throw Object.assign(new Error('素材已移动或不再是图片文件。'), { status: 404 });
   return info.mtimeNs.toString();
-}
-
-function reconcileRevision(feedback, writeTime) {
-  if (feedback.revisionBaseline === writeTime) return false;
-  if (feedback.revisionBaseline === undefined) {
-    // 旧反馈首次读到文件时建立基线，后续覆盖才能确定属于这一轮。
-    feedback.revisionBaseline = writeTime;
-  } else {
-    const completedAt = new Date(Number(BigInt(writeTime) / 1_000_000n)).toISOString();
-    (feedback.revisionHistory ??= []).push({ comment: feedback.revision, completedAt });
-    delete feedback.revision;
-    delete feedback.revisionBaseline;
-  }
-  return true;
-}
-
-async function saveFeedback(absolutePath, type, comment, round, request) {
-  let conflict = false;
-  const records = await updateFeedbackRecords(async records => {
-    const feedback = records.get(absolutePath) ?? {};
-    let changed = false;
-    if (type === 'revision') {
-      const hasRevision = Object.hasOwn(feedback, 'revision');
-      const writeTime = hasRevision || comment !== null ? await imageWriteTime(absolutePath) : null;
-      if (hasRevision) changed = reconcileRevision(feedback, writeTime);
-      if (round !== undefined && round !== (feedback.revisionHistory?.length ?? 0) + 1) {
-        conflict = true;
-        return changed;
-      }
-      if ((feedback.revision ?? null) === comment) return changed;
-      if (comment === null) delete feedback.revisionBaseline;
-      else feedback.revisionBaseline ??= writeTime;
-    } else if ((feedback[type] ?? null) === comment) return false;
-    if (comment === null) delete feedback[type];
-    else feedback[type] = comment;
-    if (Object.keys(feedback).length) records.set(absolutePath, feedback);
-    else records.delete(absolutePath);
-    return true;
-  }, request);
-  return { feedback: visibleFeedback(records.get(absolutePath)), conflict };
 }
 
 async function handleFeedback(request, response, asset) {
@@ -518,7 +310,7 @@ async function handleFeedback(request, response, asset) {
 }
 
 async function handleCopy(response, asset, windows) {
-  await feedbackWrites;
+  await waitForFeedback();
   const feedback = (await readFeedback()).get(asset.absolute) ?? {};
   if (Object.hasOwn(feedback, 'unusable')) {
     return sendJson(response, 403, { error: '已标记为不可使用，无法复制路径。', feedback: visibleFeedback(feedback) });
@@ -594,7 +386,7 @@ async function scanFolder(folder, recursive, response) {
   let usedPaths = new Set();
   let usageProblem = '';
   try {
-    await usageWrites;
+    await waitForUsage();
     usedPaths = await readUsage();
   } catch (error) {
     usageProblem = error.message;
