@@ -81,14 +81,30 @@ $('mechanism-filter').onkeydown = event => {
   }
 };
 
+function updateUaBadge(title, id, entry) {
+  if (!title) return;
+  const existing = title.querySelector('.ua-complete-button');
+  if (entry?.uaProduced !== true) { existing?.remove(); return; }
+  if (existing) return;
+  const button = document.createElement('button');
+  button.type = 'button'; button.className = 'ua-complete-button'; button.textContent = 'UA ✓';
+  button.setAttribute('aria-label', `第 ${id} 关 UA素材已制作，点击取消`);
+  button.title = 'UA素材已制作，点击取消';
+  button.disabled = editing;
+  button.onclick = event => { event.stopPropagation(); saveUaProduction(id, levels[id] ?? entry, false); };
+  title.insertBefore(button, title.querySelector('.info-button'));
+}
+
 function render({ progressive = false } = {}) {
   const color = $('colors').value, mode = $('mode').value, planning = $('planning').value, difficulty = $('difficulty').value, levelType = $('level-type').value;
+  const uaFilter = $('ua-filter').value;
   const tagFilter = ['normal', 'hard', 'super hard'].includes(levelType) ? levelType : '';
   $('configured').innerHTML = `${Object.values(levels).filter(entry => pathOf(entry)).length} <em>/ 1500</em>`;
   const rows = [];
   for (let i = 1; i <= 1500; i++) {
     if (levelRange && (i < levelRange.start || i > levelRange.end)) continue;
     const entry = editing ? draft[i-1] : (levels[i] || ''), path = pathOf(entry), m = meta(path);
+    if (uaFilter && (!path || (entry?.uaProduced === true) !== (uaFilter === 'done'))) continue;
     const hasActualId = String(entry?.actualLevelId ?? '').trim() !== '';
     if ((levelType === 'guide' && entry?.guide !== '是') ||
         (levelType === 'pending' && (!path || hasActualId || entry?.compareReview?.status === 'revision')) ||
@@ -101,7 +117,7 @@ function render({ progressive = false } = {}) {
     rows.push({ i, entry, path, m });
   }
   renderCards($('grid'), rows, ({ i, entry, path, m }) => {
-    const card = document.createElement('article'); card.className = 'card';
+    const card = document.createElement('article'); card.className = 'card'; card.dataset.levelId = i;
     if (editing) {
       card.classList.add('editing'); card.draggable = true;
       card.ondragstart = e => { dragged = i-1; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i-1)); card.classList.add('dragging'); };
@@ -129,11 +145,7 @@ function render({ progressive = false } = {}) {
       wrap.prepend(img);
     } else { const placeholder = document.createElement('div'); placeholder.className = 'placeholder'; placeholder.innerHTML = '<b>＋</b>暂未配置图片'; wrap.prepend(placeholder); if (!editing) { wrap.classList.add('empty-entry'); wrap.setAttribute('role','button'); wrap.setAttribute('tabindex','0'); wrap.setAttribute('aria-label',`为第 ${i} 关录入图片`); wrap.onclick=()=>openEditor(i); wrap.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openEditor(i);}}; } }
     const body = document.createElement('div'); body.className = 'card-body';
-    const title = document.createElement('div'); title.className = 'card-title'; const label = document.createElement('div'); label.textContent = `第 ${i} 关${path && !hasLevelInfo(entry) ? '（未制作）' : ''}`; if (path) label.classList.add(hasLevelInfo(entry) ? 'level-filled' : 'level-unfilled'); if (path && !editing) { label.classList.add('level-link'); label.setAttribute('role','button'); label.tabIndex=0; label.setAttribute('aria-label', `录入第 ${i} 关信息`); label.ondblclick = () => openDetails(i,entry); label.onkeydown = e => { if (e.key==='Enter' || e.key===' ') {e.preventDefault(); openDetails(i,entry);} }; } if (path) { if (entry?.uaProduced === true) {
-      const ua = document.createElement('button'); ua.type = 'button'; ua.className = 'ua-complete-button'; ua.textContent = 'UA ✓';
-      ua.setAttribute('aria-label', `第 ${i} 关 UA素材已制作，查看信息`); ua.title = 'UA素材已制作';
-      ua.onclick = event => { event.stopPropagation(); openInfo(i, entry); }; title.append(ua);
-    } const info = document.createElement('button'); info.type='button'; info.className='info-button'; info.textContent='ⓘ'; info.setAttribute('aria-label', `查看第 ${i} 关信息`); info.onclick = e => { e.stopPropagation(); openInfo(i, entry); }; title.append(info); } const details = document.createElement('div'); details.className='card-details'; if(path){ const cells=document.createElement('span');cells.textContent=m.cells ? `${m.cells} 格` : '格数未知';details.append(cells); const difficulty=typeof entry==='object' && entry ? entry.actualDifficulty : ''; const difficultyNames={'无卡点':'easy','微难':'mild','困难':'hard','超级难':'super','变态难':'extreme'}; if(difficulty){const badge=document.createElement('span');badge.className='difficulty-badge difficulty-'+(difficultyNames[difficulty] || 'unknown');badge.textContent=difficulty;details.append(badge);} const color=document.createElement('span');color.textContent=m.color ? `${m.color} 色` : '颜色未知';details.append(color); } title.prepend(label); body.append(title, details);
+    const title = document.createElement('div'); title.className = 'card-title'; const label = document.createElement('div'); label.textContent = `第 ${i} 关${path && !hasLevelInfo(entry) ? '（未制作）' : ''}`; if (path) label.classList.add(hasLevelInfo(entry) ? 'level-filled' : 'level-unfilled'); if (path && !editing) { label.classList.add('level-link'); label.setAttribute('role','button'); label.tabIndex=0; label.setAttribute('aria-label', `录入第 ${i} 关信息`); label.ondblclick = () => openDetails(i,levels[i] ?? entry); label.onkeydown = e => { if (e.key==='Enter' || e.key===' ') {e.preventDefault(); openDetails(i,levels[i] ?? entry);} }; } if (path) { const info = document.createElement('button'); info.type='button'; info.className='info-button'; info.textContent='ⓘ'; info.setAttribute('aria-label', `查看第 ${i} 关信息`); info.onclick = e => { e.stopPropagation(); openInfo(i, editing ? entry : (levels[i] ?? entry)); }; title.append(info); updateUaBadge(title, i, entry); } const details = document.createElement('div'); details.className='card-details'; if(path){ const cells=document.createElement('span');cells.textContent=m.cells ? `${m.cells} 格` : '格数未知';details.append(cells); const difficulty=typeof entry==='object' && entry ? entry.actualDifficulty : ''; const difficultyNames={'无卡点':'easy','微难':'mild','困难':'hard','超级难':'super','变态难':'extreme'}; if(difficulty){const badge=document.createElement('span');badge.className='difficulty-badge difficulty-'+(difficultyNames[difficulty] || 'unknown');badge.textContent=difficulty;details.append(badge);} const color=document.createElement('span');color.textContent=m.color ? `${m.color} 色` : '颜色未知';details.append(color); } title.prepend(label); body.append(title, details);
     if (path && entry?.guide === '是') {
       const guide = document.createElement('span');
       guide.className = 'guide-badge';
@@ -146,7 +158,7 @@ function render({ progressive = false } = {}) {
       status.textContent = '图片待修改';
       body.append(status);
     }
-    if (path) { const feedback=document.createElement('button'); feedback.type='button'; feedback.className='feedback-button'; const pending=typeof entry==='object' && entry && Array.isArray(entry.feedback) && entry.feedback.some(item=>!item.review || !['已修改','不修改'].includes(item.review.status)); feedback.textContent='关卡反馈'; if(pending) {const dot=document.createElement('span');dot.className='feedback-dot';dot.setAttribute('aria-label','有待确认反馈');feedback.append(dot);} feedback.disabled=editing; feedback.onclick=()=>openFeedback(i,entry); body.append(feedback); } else if (!editing) { if(entry && typeof entry === 'object' && entry.imageNote) { const noteText=document.createElement('div'); noteText.className='image-note-preview'; noteText.textContent=entry.imageNote; body.append(noteText); } const note=document.createElement('button');note.type='button';note.className='feedback-button image-note-button';note.textContent='图片备注';note.onclick=()=>openImageNote(i,entry);body.append(note); }
+    if (path) { const feedback=document.createElement('button'); feedback.type='button'; feedback.className='feedback-button'; const pending=typeof entry==='object' && entry && Array.isArray(entry.feedback) && entry.feedback.some(item=>!item.review || !['已修改','不修改'].includes(item.review.status)); feedback.textContent='关卡反馈'; if(pending) {const dot=document.createElement('span');dot.className='feedback-dot';dot.setAttribute('aria-label','有待确认反馈');feedback.append(dot);} feedback.disabled=editing; feedback.onclick=()=>openFeedback(i,levels[i] ?? entry); body.append(feedback); } else if (!editing) { if(entry && typeof entry === 'object' && entry.imageNote) { const noteText=document.createElement('div'); noteText.className='image-note-preview'; noteText.textContent=entry.imageNote; body.append(noteText); } const note=document.createElement('button');note.type='button';note.className='feedback-button image-note-button';note.textContent='图片备注';note.onclick=()=>openImageNote(i,entry);body.append(note); }
     card.append(wrap,body);
     return card;
   }, progressive);
@@ -330,7 +342,7 @@ let infoId = null, infoEntry = null, uaSaving = false;
 function openInfo(id, entry) {
   infoId=id; infoEntry=entry; const path=pathOf(entry), m=meta(path), data=typeof entry==='object' && entry ? entry : {};
   $('info-ua-produced').checked = data.uaProduced === true;
-  $('info-ua-produced').disabled = editing || uaSaving;
+  $('info-ua-produced').disabled = editing;
   $('info-ua-produced').title = editing ? '请退出编辑模式后修改 UA素材制作状态' : '';
   $('info-image-note-wrap').hidden=!data.imageNote; $('info-image-note').textContent=data.imageNote || ''; $('info-level-tag').replaceChildren(); if(data.levelTag){const badge=document.createElement('span');badge.className='level-tag level-tag-'+data.levelTag.replace(/ /g,'-');badge.textContent=data.levelTag;$('info-level-tag').append(badge);} else $('info-level-tag').textContent='未填写'; $('info-actual-difficulty').textContent=data.actualDifficulty || '未填写';
   $('info-level-skill').textContent=data.levelSkill || '未填写'; $('info-competitor-level').textContent=data.competitorLevel || '未填写';
@@ -348,11 +360,21 @@ function openInfo(id, entry) {
 }
 $('info-close').onclick = $('info-cancel').onclick = () => { if (!uaSaving) $('info-dialog').close(); };
 $('info-dialog').oncancel = event => { if (uaSaving) event.preventDefault(); };
-$('info-ua-produced').onchange = async () => {
+$('info-dialog').onclose = () => { if ($('ua-filter').value) render(); };
+$('info-ua-produced').onclick = event => { if (uaSaving) event.preventDefault(); };
+$('info-ua-produced').onchange = () => saveUaProduction(infoId, infoEntry, $('info-ua-produced').checked);
+async function saveUaProduction(id, entry, checked) {
   if (uaSaving || editing) return;
-  const input = $('info-ua-produced'), checked = input.checked, id = infoId, entry = infoEntry;
+  const input = $('info-ua-produced');
+  const showingInfo = $('info-dialog').open && infoId === id;
+  const card = $('grid').querySelector(`[data-level-id="${id}"]`);
+  const badge = card?.querySelector('.ua-complete-button');
   uaSaving = true;
-  input.disabled = $('info-close').disabled = $('info-cancel').disabled = true;
+  if (showingInfo) {
+    input.setAttribute('aria-disabled', 'true');
+    input.setAttribute('aria-busy', 'true');
+  }
+  badge?.setAttribute('aria-busy', 'true');
   let success = false;
   try {
     const response = await fetch('/levels/api/levels', { cache: 'no-store' });
@@ -370,18 +392,27 @@ $('info-ua-produced').onchange = async () => {
     });
     if (saved.status === 409) { alert('其他人刚刚修改了数据，请刷新页面后重试。'); return; }
     if (!saved.ok) throw Error();
-    levels = current; infoEntry = current[id]; success = true;
-    updateOptions(); render();
+    levels[id] = current[id]; success = true;
+    if (showingInfo) { infoEntry = current[id]; input.checked = checked; }
+    updateUaBadge($('grid').querySelector(`[data-level-id="${id}"] .card-title`), id, current[id]);
+    if ($('ua-filter').value && (checked !== ($('ua-filter').value === 'done'))) {
+      card?.remove();
+      $('empty').hidden = $('grid').childElementCount !== 0;
+    }
     $('toast').textContent = checked ? '已标记 UA素材制作完成' : '已取消 UA素材制作标记';
     $('toast').style.display = 'block'; setTimeout(() => $('toast').style.display = 'none', 2500);
   } catch { alert('保存失败，请确认服务仍在运行后重试。'); }
   finally {
-    if (!success) input.checked = entry?.uaProduced === true;
+    if (!success && showingInfo) input.checked = entry?.uaProduced === true;
     uaSaving = false;
-    input.disabled = editing;
-    $('info-close').disabled = $('info-cancel').disabled = false;
+    if (showingInfo) {
+      input.disabled = editing;
+      input.removeAttribute('aria-disabled');
+      input.removeAttribute('aria-busy');
+    }
+    badge?.removeAttribute('aria-busy');
   }
-};
+}
 function setInfoSkillVisible(visible) {
   $('info-level-skill').hidden = !visible;
   $('info-skill-hidden').hidden = visible;
@@ -644,8 +675,8 @@ function setEditing(value) {
   if (value) setLevelRangeOpen(false);
   if (!value) $('swap-dialog').close();
   $('level-search-input').disabled=value; $('level-search').querySelector('button').disabled=value;
-  $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('difficulty').disabled=value; $('level-type').disabled=value; $('reset').disabled=value; $('open').disabled=value;
-  if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); }
+  $('colors').disabled=value; $('mode').disabled=value; $('planning').disabled=value; $('difficulty').disabled=value; $('level-type').disabled=value; $('ua-filter').disabled=value; $('reset').disabled=value; $('open').disabled=value;
+  if(value) { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; $('ua-filter').value=''; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); }
   if (value) { selectedMechanisms.clear(); $('mechanism-filter').open = false; }
   updateMechanismFilter();
   render();
@@ -683,7 +714,7 @@ $('edit-done').onclick = async () => {
   try { const check=await fetch('/levels/api/levels',{cache:'no-store'}); if(!check.ok) throw Error(); if(JSON.stringify(await check.json()) !== editSnapshot) { alert('关卡数据已在其他页面发生变化，请取消编辑并重新打开，以免覆盖其他修改。'); return; } const res=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','X-Level-Action':'reorder-delete','If-Match':check.headers.get('ETag')},body:JSON.stringify(next)}); if(res.status===409){alert('其他人刚刚修改了数据，请取消编辑并重新打开。');return;} if(!res.ok) throw Error(); levels=next; updateOptions(); setEditing(false); $('toast').textContent='关卡顺序已保存'; $('toast').style.display='block'; setTimeout(()=>$('toast').style.display='none',2500); }
   catch { alert('保存失败，请确认本地服务仍在运行后重试。'); }
 };
-$('colors').onchange = $('mode').onchange = $('planning').onchange = $('difficulty').onchange = $('level-type').onchange = render;
+$('colors').onchange = $('mode').onchange = $('planning').onchange = $('difficulty').onchange = $('level-type').onchange = $('ua-filter').onchange = render;
 $('level-search').onsubmit = event => {
   event.preventDefault();
   if (editing) return;
@@ -698,7 +729,7 @@ $('level-search-input').oninput = () => {
   $('level-search-input').setCustomValidity('');
   if (!$('level-search-input').value.trim() && levelSearch) { levelSearch=''; render(); }
 };
-$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; selectedMechanisms.clear(); updateMechanismFilter(); $('mechanism-filter').open=false; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); clearLevelRange(); render(); };
+$('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planning').value=''; $('difficulty').value=''; $('level-type').value=''; $('ua-filter').value=''; selectedMechanisms.clear(); updateMechanismFilter(); $('mechanism-filter').open=false; levelSearch=''; $('level-search-input').value=''; $('level-search-input').setCustomValidity(''); clearLevelRange(); render(); };
 fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render({ progressive: true })}).catch(()=>{render({ progressive: true }); alert('无法读取关卡数据，请刷新页面或重新登录。')});
 
 let historyRecords=[];
