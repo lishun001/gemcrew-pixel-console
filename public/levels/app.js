@@ -15,6 +15,12 @@ backToTop.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 updateBackToTop();
 function pathOf(entry) { return typeof entry === 'string' ? entry : (entry && typeof entry.path === 'string' ? entry.path : ''); }
 function hasLevelInfo(entry) { return entry !== null && typeof entry === 'object' && /^\d+$/.test(String(entry.actualLevelId ?? '').trim()); }
+function matchesUaFilter(entry, filter) {
+  if (!filter) return true;
+  if (!pathOf(entry)) return false;
+  if (filter === 'pending') return hasLevelInfo(entry) && entry?.uaProduced !== true;
+  return entry?.uaProduced === true && entry.uaProducer === filter;
+}
 function meta(path) {
   const name = path.split('/').pop() || '';
   const parts = name.replace(/\.[^.]+$/, '').split('_');
@@ -104,7 +110,7 @@ function render({ progressive = false } = {}) {
   for (let i = 1; i <= 1500; i++) {
     if (levelRange && (i < levelRange.start || i > levelRange.end)) continue;
     const entry = editing ? draft[i-1] : (levels[i] || ''), path = pathOf(entry), m = meta(path);
-    if (uaFilter && (!path || (entry?.uaProduced === true) !== (uaFilter === 'done'))) continue;
+    if (!matchesUaFilter(entry, uaFilter)) continue;
     const hasActualId = String(entry?.actualLevelId ?? '').trim() !== '';
     if ((levelType === 'guide' && entry?.guide !== '是') ||
         (levelType === 'pending' && (!path || hasActualId || entry?.compareReview?.status === 'revision')) ||
@@ -456,7 +462,7 @@ async function saveUaProduction(id, state) {
       if (infoId === id) infoEntry = state.saved;
       const card = $('grid').querySelector(`[data-level-id="${id}"]`);
       updateUaBadge(card?.querySelector('.card-title'), id, state.saved);
-      if ($('ua-filter').value && (state.saved.uaProduced !== ($('ua-filter').value === 'done'))) {
+      if (!matchesUaFilter(state.saved, $('ua-filter').value)) {
         card?.remove(); $('empty').hidden = $('grid').childElementCount !== 0;
       }
       state.message = desired.done ? `已保存 · 制作人 ${desired.producer}` : '已取消 UA素材制作勾选';
