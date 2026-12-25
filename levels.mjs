@@ -547,6 +547,27 @@ export function createLevelConsole({
     const route = url.pathname;
     const method = request.method;
 
+    if (route === '/levels/api/ua-production' && method === 'POST') {
+      let input;
+      try { input = JSON.parse(await readBody(request, 4096)); }
+      catch { throw httpError(400, 'UA素材参数无效。'); }
+      if (!input || !/^[1-9]\d{0,3}$/.test(String(input.id)) || Number(input.id) > 1500 ||
+          typeof input.done !== 'boolean' || (input.done && !['RAY', 'MAY'].includes(input.producer))) {
+        throw httpError(400, '请勾选制作状态并选择制作人 RAY 或 MAY。');
+      }
+      const entry = await useData(async () => {
+        const current = JSON.parse((await readOptional(levelsFile)) ?? '{}');
+        const previous = current[input.id];
+        const image = typeof previous === 'string' ? previous : previous?.path;
+        if (!image) throw httpError(400, '该关卡尚未配置图片，请刷新页面。');
+        current[input.id] = { ...(typeof previous === 'object' && previous ? previous : {}),
+          path: image, uaProduced: input.done, uaProducer: input.done ? input.producer : '' };
+        await saveLevels({ headers: { ...request.headers, 'x-level-action': 'ua-production' }, socket: request.socket }, current);
+        return current[input.id];
+      });
+      return sendJson(response, 200, entry);
+    }
+
     if (route === '/levels/api/art-requests' && method === 'GET') {
       const items = await useData(readArtRequests);
       response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');

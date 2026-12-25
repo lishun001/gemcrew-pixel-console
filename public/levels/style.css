@@ -520,6 +520,12 @@
 .actual-id-message { margin: 18px 0; line-height: 1.7; overflow-wrap: anywhere; }
 .level-page .ua-production-control { display: inline-flex; align-items: center; gap: 8px; margin: 0; line-height: 20px; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .ua-production-control input { display: block; width: 16px; height: 16px; margin: 0; flex: none; }
+.ua-production-fields { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.level-page .ua-producer-control { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; }
+.ua-producer-control[hidden] { display: none; }
+.level-page #ua-producer { width: 145px; min-height: 30px; padding-top: 3px; padding-bottom: 3px; font-size: 12px; }
+#ua-save-status { max-width: 210px; color: var(--secondary); font-size: 11px; line-height: 1.4; }
+#ua-save-status:empty { display: none; }
 @media (max-width: 480px) {
   #info-form > .modal-head { flex-wrap: wrap; }
   .info-header-actions { margin-left: auto; }

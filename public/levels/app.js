@@ -91,7 +91,7 @@ function updateUaBadge(title, id, entry) {
   button.setAttribute('aria-label', `第 ${id} 关 UA素材已制作，点击取消`);
   button.title = 'UA素材已制作，点击取消';
   button.disabled = editing;
-  button.onclick = event => { event.stopPropagation(); saveUaProduction(id, levels[id] ?? entry, false); };
+  button.onclick = event => { event.stopPropagation(); cancelUaProduction(id, levels[id] ?? entry); };
   title.insertBefore(button, title.querySelector('.info-button'));
 }
 
@@ -338,12 +338,12 @@ $('image-preview-dialog').onclose = () => {
   drawPreviewRegion();
   $('image-preview').removeAttribute('src');
 };
-let infoId = null, infoEntry = null, uaSaving = false;
+let infoId = null, infoEntry = null;
+const uaStates = new Map();
+let uaCancelRequest = null;
 function openInfo(id, entry) {
   infoId=id; infoEntry=entry; const path=pathOf(entry), m=meta(path), data=typeof entry==='object' && entry ? entry : {};
-  $('info-ua-produced').checked = data.uaProduced === true;
-  $('info-ua-produced').disabled = editing;
-  $('info-ua-produced').title = editing ? '请退出编辑模式后修改 UA素材制作状态' : '';
+  refreshUaControls(id, entry);
   $('info-image-note-wrap').hidden=!data.imageNote; $('info-image-note').textContent=data.imageNote || ''; $('info-level-tag').replaceChildren(); if(data.levelTag){const badge=document.createElement('span');badge.className='level-tag level-tag-'+data.levelTag.replace(/ /g,'-');badge.textContent=data.levelTag;$('info-level-tag').append(badge);} else $('info-level-tag').textContent='未填写'; $('info-actual-difficulty').textContent=data.actualDifficulty || '未填写';
   $('info-level-skill').textContent=data.levelSkill || '未填写'; $('info-competitor-level').textContent=data.competitorLevel || '未填写';
   setInfoSkillVisible(false);
@@ -358,59 +358,119 @@ function openInfo(id, entry) {
   selectedMechanisms.forEach(name=>{const tag=document.createElement('span');tag.className='mechanism-tag';tag.textContent=name; const index=mechanisms.indexOf(name); const hue=index>=0 ? Math.round(index*360/15) : [...name].reduce((sum,c)=>sum+c.codePointAt(0),0)%360;tag.style.backgroundColor=`hsl(${hue} 34% 24%)`;tag.style.color=`hsl(${hue} 72% 82%)`; $('info-mechanism').append(tag);}); $('info-guide').textContent=data.guide || '未填写'; $('info-picture').textContent=data.picture || '未填写'; $('info-guide').classList.toggle('guide-yes',data.guide==='是'); $('info-picture').classList.toggle('picture-yes',data.picture==='是'); $('info-guide-note-wrap').hidden=data.guide!=='是'; $('info-guide-note').textContent=data.guideNote || '未填写';
   $('info-dialog').showModal();
 }
-$('info-close').onclick = $('info-cancel').onclick = () => { if (!uaSaving) $('info-dialog').close(); };
-$('info-dialog').oncancel = event => { if (uaSaving) event.preventDefault(); };
-$('info-dialog').onclose = () => { if ($('ua-filter').value) render(); };
-$('info-ua-produced').onclick = event => { if (uaSaving) event.preventDefault(); };
-$('info-ua-produced').onchange = () => saveUaProduction(infoId, infoEntry, $('info-ua-produced').checked);
-async function saveUaProduction(id, entry, checked) {
-  if (uaSaving || editing) return;
-  const input = $('info-ua-produced');
-  const showingInfo = $('info-dialog').open && infoId === id;
-  const card = $('grid').querySelector(`[data-level-id="${id}"]`);
-  const badge = card?.querySelector('.ua-complete-button');
-  uaSaving = true;
-  if (showingInfo) {
-    input.setAttribute('aria-disabled', 'true');
-    input.setAttribute('aria-busy', 'true');
+function uaValue(entry) {
+  return { done: entry?.uaProduced === true, producer: entry?.uaProduced === true ? (entry.uaProducer || '') : '' };
+}
+function uaState(id, entry) {
+  if (!uaStates.has(id)) uaStates.set(id, { saved: entry, desired: uaValue(entry), running: false, message: '' });
+  const state = uaStates.get(id);
+  if (!state.running && JSON.stringify(state.desired) === JSON.stringify(uaValue(state.saved)) && state.saved !== entry) {
+    state.saved = entry; state.desired = uaValue(entry);
   }
-  badge?.setAttribute('aria-busy', 'true');
-  let success = false;
+  return state;
+}
+function refreshUaControls(id, entry) {
+  const state = uaState(id, entry);
+  $('info-ua-produced').checked = state.desired.done;
+  $('info-ua-produced').disabled = editing;
+  $('info-ua-produced').title = editing ? '请退出编辑模式后修改 UA素材制作状态' : '';
+  $('ua-producer-wrap').hidden = !state.desired.done;
+  $('ua-producer').value = state.desired.producer;
+  $('ua-producer').disabled = editing;
+  $('ua-save-status').textContent = state.message || (state.desired.done && !state.desired.producer ? '请选择制作人；选择后自动保存。' : '');
+}
+function refreshVisibleUa(id, state) {
+  if ($('info-dialog').open && infoId === id) refreshUaControls(id, state.saved);
+}
+$('info-close').onclick = $('info-cancel').onclick = () => $('info-dialog').close();
+$('info-dialog').onclose = () => { if ($('ua-filter').value) render(); };
+function finishUaCancel(accepted) {
+  const request = uaCancelRequest;
+  uaCancelRequest = null;
+  $('ua-cancel-dialog').close();
+  request?.resolve(accepted);
+}
+$('ua-cancel-back').onclick = $('ua-cancel-close').onclick = () => finishUaCancel(false);
+$('ua-cancel-confirm').onclick = () => finishUaCancel(true);
+$('ua-cancel-dialog').oncancel = event => { event.preventDefault(); finishUaCancel(false); };
+async function cancelUaProduction(id, entry) {
+  if (editing || uaCancelRequest) return;
+  const state = uaState(id, entry);
+  if (!state.desired.done) return;
+  $('ua-cancel-message').textContent = `确认取消第 ${id} 关的 UA素材制作勾选吗？取消后将清除该关的制作人记录。`;
+  $('ua-cancel-dialog').showModal();
+  const accepted = await new Promise(resolve => { uaCancelRequest = { resolve }; });
+  if (accepted) {
+    state.desired = { done: false, producer: '' };
+    saveUaProduction(id, state);
+  }
+  refreshVisibleUa(id, state);
+}
+$('info-ua-produced').onchange = () => {
+  if (editing) return;
+  const state = uaState(infoId, infoEntry);
+  if (!$('info-ua-produced').checked) {
+    $('info-ua-produced').checked = true;
+    cancelUaProduction(infoId, infoEntry);
+    return;
+  }
+  state.desired = { done: true, producer: state.desired.producer || '' };
+  state.message = '';
+  refreshVisibleUa(infoId, state);
+  $('ua-producer').focus();
+};
+$('ua-producer').onchange = () => {
+  if (editing) return;
+  const state = uaState(infoId, infoEntry);
+  state.desired = { done: true, producer: $('ua-producer').value };
+  saveUaProduction(infoId, state);
+};
+async function saveUaProduction(id, state) {
+  refreshVisibleUa(id, state);
+  if (state.running) return;
+  state.running = true;
   try {
-    const response = await fetch('/levels/api/levels', { cache: 'no-store' });
-    if (!response.ok) throw Error();
-    const current = await response.json();
-    if (JSON.stringify(current[id]) !== JSON.stringify(entry)) {
-      alert('该关卡已发生变化，请关闭窗口后重新打开；如仍有提示，请刷新页面。');
-      return;
+    while (JSON.stringify(state.desired) !== JSON.stringify(uaValue(state.saved))) {
+      const desired = { ...state.desired };
+      if (desired.done && !desired.producer) break;
+      state.message = '正在保存，可继续修改…'; refreshVisibleUa(id, state);
+      let saved;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const read = await fetch('/levels/api/levels', { cache: 'no-store' });
+        if (!read.ok) throw Error('读取失败，请重试。');
+        const current = (await read.json())[id];
+        if (pathOf(current) !== pathOf(state.saved) || JSON.stringify(uaValue(current)) !== JSON.stringify(uaValue(state.saved))) {
+          throw Error('该关卡的 UA 状态或图片已被其他人修改，请刷新页面后重试。');
+        }
+        saved = await fetch('/levels/api/ua-production', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'If-Match': read.headers.get('ETag') },
+          body: JSON.stringify({ id, done: desired.done, producer: desired.producer }),
+        });
+        if (saved.status !== 409 || attempt === 1) break;
+      }
+      if (!saved.ok) {
+        const problem = await saved.json().catch(() => ({}));
+        throw Error(problem.error || '保存失败，请重试。');
+      }
+      state.saved = await saved.json(); levels[id] = state.saved;
+      if (infoId === id) infoEntry = state.saved;
+      const card = $('grid').querySelector(`[data-level-id="${id}"]`);
+      updateUaBadge(card?.querySelector('.card-title'), id, state.saved);
+      if ($('ua-filter').value && (state.saved.uaProduced !== ($('ua-filter').value === 'done'))) {
+        card?.remove(); $('empty').hidden = $('grid').childElementCount !== 0;
+      }
+      state.message = desired.done ? `已保存 · 制作人 ${desired.producer}` : '已取消 UA素材制作勾选';
+      refreshVisibleUa(id, state);
     }
-    current[id] = { ...(typeof entry === 'object' && entry ? entry : {}), path: pathOf(entry), uaProduced: checked };
-    const saved = await fetch('/levels/api/levels', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Level-Action': 'ua-production', 'If-Match': response.headers.get('ETag') },
-      body: JSON.stringify(current),
-    });
-    if (saved.status === 409) { alert('其他人刚刚修改了数据，请刷新页面后重试。'); return; }
-    if (!saved.ok) throw Error();
-    levels[id] = current[id]; success = true;
-    if (showingInfo) { infoEntry = current[id]; input.checked = checked; }
-    updateUaBadge($('grid').querySelector(`[data-level-id="${id}"] .card-title`), id, current[id]);
-    if ($('ua-filter').value && (checked !== ($('ua-filter').value === 'done'))) {
-      card?.remove();
-      $('empty').hidden = $('grid').childElementCount !== 0;
-    }
-    $('toast').textContent = checked ? '已标记 UA素材制作完成' : '已取消 UA素材制作标记';
-    $('toast').style.display = 'block'; setTimeout(() => $('toast').style.display = 'none', 2500);
-  } catch { alert('保存失败，请确认服务仍在运行后重试。'); }
-  finally {
-    if (!success && showingInfo) input.checked = entry?.uaProduced === true;
-    uaSaving = false;
-    if (showingInfo) {
-      input.disabled = editing;
-      input.removeAttribute('aria-disabled');
-      input.removeAttribute('aria-busy');
-    }
-    badge?.removeAttribute('aria-busy');
+  } catch (error) {
+    state.desired = uaValue(state.saved);
+    state.message = error.message;
+    alert(error.message);
+  } finally {
+    state.running = false;
+    if (state.desired.done && !state.desired.producer) state.message = '';
+    else if (JSON.stringify(state.desired) === JSON.stringify(uaValue(state.saved)) && state.message.startsWith('正在保存')) state.message = '状态已保存';
+    refreshVisibleUa(id, state);
   }
 }
 function setInfoSkillVisible(visible) {
