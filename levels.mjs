@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { createCompetitorCatalog } from './competitor-catalog.mjs';
 import { httpError, readBody } from './http.mjs';
+import { assertActionActive } from './action-guard.mjs';
 import { checkGuideInversions } from './public/levels/guide-inversions.js';
 
 const runCommand = promisify(execFile);
@@ -29,10 +30,11 @@ async function readOptional(file) {
   }
 }
 
-async function writeAtomic(file, content) {
+async function writeAtomic(file, content, beforeCommit = () => {}) {
   const temporary = file + '.tmp';
   try {
     await writeFile(temporary, content, { mode: 0o600 });
+    beforeCommit();
     await rename(temporary, file);
   } finally {
     await rm(temporary, { force: true });
@@ -146,6 +148,7 @@ export function createLevelConsole({
   }
 
   async function saveLevels(request, data, artRequests) {
+    assertActionActive(request);
     const previous = JSON.parse((await readOptional(levelsFile)) ?? '{}');
     if (request.headers['if-match'] !== '"' + hash(JSON.stringify(previous)) + '"') {
       throw httpError(409, '其他人已修改关卡，请刷新后重试。');
@@ -192,7 +195,7 @@ export function createLevelConsole({
       action: request.headers['x-level-action'] ?? 'save',
       changes,
     };
-    await writeAtomic(pendingFile, JSON.stringify({ data, record, historySize, artRequests }));
+    await writeAtomic(pendingFile, JSON.stringify({ data, record, historySize, artRequests }), () => assertActionActive(request));
     await finishPendingSave();
   }
 
@@ -320,7 +323,7 @@ export function createLevelConsole({
     if (input.fromCompare === true && image.type === 'competitor') item.importSource = 'competitor-compare';
     await backup('before-art-request');
     const next = [...previous, item];
-    await writeAtomic(artRequestsFile, JSON.stringify(next, null, 2) + '\n');
+    await writeAtomic(artRequestsFile, JSON.stringify(next, null, 2) + '\n', () => assertActionActive(request));
     return next;
   }
 
@@ -383,7 +386,7 @@ export function createLevelConsole({
     item.production = { ...record, history: [...(Array.isArray(item.production?.history) ? item.production.history : []), record] };
     await backup('before-art-production');
     // Current state and its history are written together, so interrupted saves cannot split them.
-    await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n');
+    await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n', () => assertActionActive(request));
     return items;
   }
 
@@ -456,7 +459,7 @@ export function createLevelConsole({
     if (item.deletedAt) throw httpError(404, '这条美术需求已删除，请刷新页面。');
     await backup('before-art-delete');
     item.deletedAt = new Date().toISOString();
-    await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n');
+    await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n', () => assertActionActive(request));
     return items;
   }
 
@@ -612,7 +615,7 @@ export function createLevelConsole({
         item.linkedLevelId = input.levelId;
         item.modificationNote = input.modificationNote.trim();
         await backup('before-art-details');
-        await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n');
+        await writeAtomic(artRequestsFile, JSON.stringify(items, null, 2) + '\n', () => assertActionActive(request));
         return items;
       });
       response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');

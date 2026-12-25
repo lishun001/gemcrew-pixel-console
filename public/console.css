@@ -228,3 +228,5 @@ dialog::backdrop { background: #080a10bb; }
   .console-nav { order: 1; flex: 1 0 100%; }
   .console-nav a { flex: 1; padding-inline: 6px; }
 }
+#network-notices { position: fixed; right: 16px; bottom: 16px; z-index: 2147483647; width: min(360px, calc(100vw - 32px)); display: grid; gap: 8px; pointer-events: none; }
+.network-notice { padding: 12px 16px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); color: var(--text); font-size: 13px; line-height: 1.6; box-shadow: 0 4px 20px #0005; overflow-wrap: anywhere; }

@@ -1,3 +1,4 @@
+import { guardedFetch as fetch, performNetworkAction } from './network-guard.js?v=network1';
 const byId = id => document.getElementById(id);
 const grid = byId('asset-grid');
 const filters = byId('filter-fields');
@@ -466,7 +467,7 @@ function usageButton(asset) {
   button.dataset.assetPath = asset.absolute;
   button.setAttribute('aria-label', '标记为已使用');
   paintUsageButton(button, asset);
-  button.addEventListener('click', () => toggleUsage(asset, button));
+  button.addEventListener('click', () => performNetworkAction(() => toggleUsage(asset, button)));
   return button;
 }
 
@@ -656,7 +657,7 @@ function paintCopyButton(button, asset) {
 function bindCopyButton(button, asset) {
   button.dataset.assetPath = asset.absolute;
   paintCopyButton(button, asset);
-  button.addEventListener('click', () => copyPath(asset, button));
+  button.addEventListener('click', () => performNetworkAction(() => copyPath(asset, button)));
 }
 
 function paintDetailPath(group, asset) {
@@ -761,7 +762,7 @@ async function browseFolder(path, { preserveInput = false } = {}) {
       const button = element('button', 'folder-row');
       button.type = 'button';
       button.append(icon('folder'), element('span', '', folder.name), icon('right'));
-      button.addEventListener('click', () => browseFolder(folder.path));
+      button.addEventListener('click', () => performNetworkAction(() => browseFolder(folder.path)));
       return button;
     });
     if (!rows.length) rows.push(element('p', '', '当前目录没有子文件夹'));
@@ -856,7 +857,7 @@ async function connectNas() {
 byId('connect-nas').addEventListener('click', openNasDialog);
 byId('nas-form').addEventListener('submit', event => {
   event.preventDefault();
-  if (!nasRequest) connectNas();
+  if (!nasRequest) performNetworkAction(() => connectNas());
 });
 byId('browse-mounts').addEventListener('click', () => {
   nasDialog.close();
@@ -865,19 +866,19 @@ byId('browse-mounts').addEventListener('click', () => {
 });
 nasDialog.addEventListener('close', () => nasRequest?.abort());
 byId('choose-folder').addEventListener('click', () => openFolderDialog());
-refresh.addEventListener('click', () => loadDirectory(state.folder || state.requestedPath,
-  state.recursive, { keepFilters: true }));
+refresh.addEventListener('click', () => performNetworkAction(() => loadDirectory(state.folder || state.requestedPath,
+  state.recursive, { keepFilters: true })));
 reset.addEventListener('click', clearFilters);
 search.addEventListener('input', () => { state.page = 0; renderGallery(); });
 byId('previous').addEventListener('click', () => { state.page--; renderGallery(); });
 byId('next').addEventListener('click', () => { state.page++; renderGallery(); });
-byId('parent').addEventListener('click', () => browseFolder(parentFolder));
-byId('volumes').addEventListener('click', () => browseFolder(config.volumesFolder || '/'));
-byId('browse-path').addEventListener('click', () => browseFolder(folderPath.value));
+byId('parent').addEventListener('click', () => performNetworkAction(() => browseFolder(parentFolder)));
+byId('volumes').addEventListener('click', () => performNetworkAction(() => browseFolder(config.volumesFolder || '/')));
+byId('browse-path').addEventListener('click', () => performNetworkAction(() => browseFolder(folderPath.value)));
 byId('folder-form').addEventListener('submit', event => {
   event.preventDefault();
   browseRequest?.abort();
-  loadDirectory(folderPath.value, recursive.checked, { fromDialog: true });
+  performNetworkAction(() => loadDirectory(folderPath.value, recursive.checked, { fromDialog: true }));
 });
 document.querySelectorAll('[data-close]').forEach(button => {
   button.addEventListener('click', () => button.closest('dialog').close());
@@ -893,10 +894,10 @@ feedbackComment.addEventListener('input', () => {
 });
 byId('feedback-form').addEventListener('submit', event => {
   event.preventDefault();
-  submitFeedback(feedbackComment.value);
+  performNetworkAction(() => submitFeedback(feedbackComment.value));
 });
-feedbackRemove.addEventListener('click', () => submitFeedback(null));
-historyButton.addEventListener('click', openFeedbackHistory);
+feedbackRemove.addEventListener('click', () => performNetworkAction(() => submitFeedback(null)));
+historyButton.addEventListener('click', () => performNetworkAction(openFeedbackHistory));
 feedbackDialog.addEventListener('cancel', event => {
   if (feedbackEditor?.saving) event.preventDefault();
 });

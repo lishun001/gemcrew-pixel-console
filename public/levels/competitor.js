@@ -1,3 +1,4 @@
+import { guardedFetch as fetch } from '../network-guard.js?v=network1';
 import { renderCards } from './render-cards.js';
 
 const $=id=>document.getElementById(id);let catalog=[],palette={},observer,ownLevels={},comparison=false,showDetails=false,editing=false,editRevision=null,editDraft=[],dragIndex=null,addId=null,unlockClicks=0,unlockTimer=null;

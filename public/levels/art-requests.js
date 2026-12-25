@@ -1,3 +1,4 @@
+import { guardedFetch as fetch } from '../network-guard.js?v=network1';
 import { checkGuideInversions } from './guide-inversions.js?v=guide-boxes1';
 
 const $ = id => document.getElementById(id);

@@ -1,3 +1,4 @@
+import { guardedFetch as fetch, networkNotice } from '../network-guard.js?v=network1';
 import { renderCards } from './render-cards.js';
 import { checkGuideInversions, mechanisms, guideProps } from './guide-inversions.js?v=guide-boxes1';
 
@@ -402,11 +403,12 @@ $('ua-cancel-dialog').oncancel = event => { event.preventDefault(); finishUaCanc
 async function cancelUaProduction(id, entry) {
   if (editing || uaCancelRequest) return;
   const state = uaState(id, entry);
+  if (state.running) { networkNotice('正在保存，本次取消已忽略，请稍后重新操作。'); return; }
   if (!state.desired.done) return;
   $('ua-cancel-message').textContent = `确认取消第 ${id} 关的 UA素材制作勾选吗？取消后将清除该关的制作人记录。`;
   $('ua-cancel-dialog').showModal();
   const accepted = await new Promise(resolve => { uaCancelRequest = { resolve }; });
-  if (accepted) {
+  if (accepted && !state.running) {
     state.desired = { done: false, producer: '' };
     saveUaProduction(id, state);
   }
@@ -415,6 +417,7 @@ async function cancelUaProduction(id, entry) {
 $('info-ua-produced').onchange = () => {
   if (editing) return;
   const state = uaState(infoId, infoEntry);
+  if (state.running) { networkNotice('正在保存，本次修改已忽略，请稍后重新操作。'); refreshVisibleUa(infoId, state); return; }
   if (!$('info-ua-produced').checked) {
     $('info-ua-produced').checked = true;
     cancelUaProduction(infoId, infoEntry);
@@ -428,6 +431,7 @@ $('info-ua-produced').onchange = () => {
 $('ua-producer').onchange = () => {
   if (editing) return;
   const state = uaState(infoId, infoEntry);
+  if (state.running) { networkNotice('正在保存，本次修改已忽略，请稍后重新操作。'); refreshVisibleUa(infoId, state); return; }
   state.desired = { done: true, producer: $('ua-producer').value };
   saveUaProduction(infoId, state);
 };
@@ -436,24 +440,21 @@ async function saveUaProduction(id, state) {
   if (state.running) return;
   state.running = true;
   try {
-    while (JSON.stringify(state.desired) !== JSON.stringify(uaValue(state.saved))) {
+    if (JSON.stringify(state.desired) !== JSON.stringify(uaValue(state.saved))) {
       const desired = { ...state.desired };
-      if (desired.done && !desired.producer) break;
-      state.message = '正在保存，可继续修改…'; refreshVisibleUa(id, state);
-      let saved;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const read = await fetch('/levels/api/levels', { cache: 'no-store' });
-        if (!read.ok) throw Error('读取失败，请重试。');
-        const current = (await read.json())[id];
-        if (pathOf(current) !== pathOf(state.saved) || JSON.stringify(uaValue(current)) !== JSON.stringify(uaValue(state.saved))) {
-          throw Error('该关卡的 UA 状态或图片已被其他人修改，请刷新页面后重试。');
-        }
-        saved = await fetch('/levels/api/ua-production', {
-          method: 'POST', headers: { 'Content-Type': 'application/json', 'If-Match': read.headers.get('ETag') },
-          body: JSON.stringify({ id, done: desired.done, producer: desired.producer }),
-        });
-        if (saved.status !== 409 || attempt === 1) break;
+      if (desired.done && !desired.producer) return;
+      state.message = '正在保存，请勿重复操作…'; refreshVisibleUa(id, state);
+
+      const read = await fetch('/levels/api/levels', { cache: 'no-store' });
+      if (!read.ok) throw Error('读取失败，请重试。');
+      const current = (await read.json())[id];
+      if (pathOf(current) !== pathOf(state.saved) || JSON.stringify(uaValue(current)) !== JSON.stringify(uaValue(state.saved))) {
+        throw Error('该关卡的 UA 状态或图片已被其他人修改，请刷新页面后重试。');
       }
+      const saved = await fetch('/levels/api/ua-production', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'If-Match': read.headers.get('ETag') },
+        body: JSON.stringify({ id, done: desired.done, producer: desired.producer }),
+      });
       if (!saved.ok) {
         const problem = await saved.json().catch(() => ({}));
         throw Error(problem.error || '保存失败，请重试。');

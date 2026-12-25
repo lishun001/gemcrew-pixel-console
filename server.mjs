@@ -12,6 +12,8 @@ import { pipeline } from 'node:stream/promises';
 import { redirect } from './http.mjs';
 import { createLevelConsole, levelRecordPaths } from './levels.mjs';
 import { createSiteAuth } from './site-auth.mjs';
+import { createActionGuard, assertActionActive } from './action-guard.mjs';
+const actionGuard = createActionGuard();
 
 const port = Number(process.env.PORT ?? 4173);
 const listenHost = process.env.LAN_HOST ?? '127.0.0.1';
@@ -64,6 +66,7 @@ const consoleTabs = new Map([
 const publicFiles = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/console.css', ['console.css', 'text/css; charset=utf-8']],
+  ['/network-guard.js', ['network-guard.js', 'text/javascript; charset=utf-8']],
   ['/storage-usage.js', ['storage-usage.js', 'text/javascript; charset=utf-8']],
   ['/styles.css', ['styles.css', 'text/css; charset=utf-8']],
   ['/app.js', ['app.js', 'text/javascript; charset=utf-8']],
@@ -352,26 +355,29 @@ async function readUsage() {
   throw Object.assign(new Error('无法读取已使用记录，请检查项目中的 used-assets.json。'), { status: 500 });
 }
 
-async function writeRecords(file, data, errorMessage) {
+async function writeRecords(file, data, errorMessage, request) {
   const temporaryFile = file + '.' + randomUUID() + '.tmp';
   try {
     await writeFile(temporaryFile, JSON.stringify(data, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+    assertActionActive(request);
     await rename(temporaryFile, file);
-  } catch {
+  } catch (error) {
+    if (error.status) throw error;
     throw Object.assign(new Error(errorMessage), { status: 500 });
   } finally {
     await rm(temporaryFile, { force: true }).catch(() => {});
   }
 }
 
-function saveUsage(absolutePath, used) {
+function saveUsage(absolutePath, used, request) {
   const write = usageWrites.then(async () => {
+    assertActionActive(request);
     const paths = await readUsage();
     if (paths.has(absolutePath) === used) return;
     if (used) paths.add(absolutePath);
     else paths.delete(absolutePath);
 
-    await writeRecords(usageFile, [...paths].sort(), '无法保存已使用记录，请检查项目目录的写入权限。');
+    await writeRecords(usageFile, [...paths].sort(), '无法保存已使用记录，请检查项目目录的写入权限。', request);
   });
   // 保存失败时，后续请求仍可继续尝试。
   usageWrites = write.catch(() => {});
@@ -414,11 +420,12 @@ function visibleFeedback(feedback = {}) {
   return visible;
 }
 
-function updateFeedbackRecords(update) {
+function updateFeedbackRecords(update, request) {
   const write = feedbackWrites.then(async () => {
+    assertActionActive(request);
     const records = await readFeedback();
     if (await update(records)) {
-      await writeRecords(feedbackFile, Object.fromEntries(records), '无法保存图片反馈，请检查项目目录的写入权限。');
+      await writeRecords(feedbackFile, Object.fromEntries(records), '无法保存图片反馈，请检查项目目录的写入权限。', request);
     }
     return records;
   });
@@ -447,7 +454,7 @@ function reconcileRevision(feedback, writeTime) {
   return true;
 }
 
-async function saveFeedback(absolutePath, type, comment, round) {
+async function saveFeedback(absolutePath, type, comment, round, request) {
   let conflict = false;
   const records = await updateFeedbackRecords(async records => {
     const feedback = records.get(absolutePath) ?? {};
@@ -469,7 +476,7 @@ async function saveFeedback(absolutePath, type, comment, round) {
     if (Object.keys(feedback).length) records.set(absolutePath, feedback);
     else records.delete(absolutePath);
     return true;
-  });
+  }, request);
   return { feedback: visibleFeedback(records.get(absolutePath)), conflict };
 }
 
@@ -503,7 +510,7 @@ async function handleFeedback(request, response, asset) {
   if (type === 'revision' && round !== undefined && (!Number.isSafeInteger(round) || round < 1)) {
     return sendJson(response, 400, { error: '反馈轮次无效。' });
   }
-  const { feedback, conflict } = await saveFeedback(asset.absolute, type, comment, round);
+  const { feedback, conflict } = await saveFeedback(asset.absolute, type, comment, round, request);
   if (conflict) {
     return sendJson(response, 409, { error: '该轮反馈已完成，请确认是否提交下一轮。', feedback });
   }
@@ -714,6 +721,13 @@ const server = createServer(async (request, response) => {
       }
       return sendJson(response, 401, { error: '请先登录 GemCrew 控制台。' });
     }
+    if (route === '/api/action-permit' && request.method === 'GET') {
+      if (request.headers['x-gemcrew-console'] !== '1') return sendJson(response, 403, { error: '请通过控制台操作。' });
+      return sendJson(response, 200, actionGuard.issue(request));
+    }
+    if (!['GET', 'HEAD'].includes(request.method) && (route.startsWith('/levels/api/') || route.startsWith('/api/'))) {
+      actionGuard.attach(request, response);
+    }
     if (route.startsWith('/levels/api/')) {
       return await handleLevels(request, response, url);
     }
@@ -734,7 +748,7 @@ const server = createServer(async (request, response) => {
       const value = url.searchParams.get('used');
       if (value !== '1' && value !== '0') return sendJson(response, 400, { error: '使用状态无效。' });
       const used = value === '1';
-      await saveUsage(asset.absolute, used);
+      await saveUsage(asset.absolute, used, request);
       return sendJson(response, 200, { used });
     }
     if (request.method !== 'GET') return sendJson(response, 405, { error: '请求方式无效。' });

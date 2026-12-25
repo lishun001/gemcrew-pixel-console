@@ -10,6 +10,12 @@
 
 关卡图片通过服务读取 NAS 的 `GemCrew/pixel/`，竞品数据读取同一共享下的 `GemCrew/foodhunt/competitor-data.json`。现有记录里的 `/Volumes/ArtPuzzle/GemCrew/pixel/` 路径可以直接读取。关卡数据写入本地 `level-data/`，既有数据在启动时、有变更的保存前备份为 `level-data/数据备份/` 中的 ZIP。恢复时先停止服务，再从同一备份恢复关卡文件及历史记录。配置了 `LEVEL_DATA_DIR` 的手动启动使用该目录保存相同文件。请让一个服务实例负责同一份可编辑数据。
 
+### 网络超时与操作有效期
+
+控制台请求最多等待 5 秒，同一异步操作未结束时的重复提交会被忽略，不会排队或自动重试。保存请求先从登录保护的 `/api/action-permit` 获取一次性操作凭据，再通过 `X-GemCrew-Action` 请求头提交；凭据由服务器计时，5 秒失效。服务端在数据真正写入前检查有效期及连接状态，过期操作返回 408，缺少或重复使用的凭据返回 428。原有 `ETag` / `If-Match` 校验继续生效。
+
+更新此版本后需刷新已打开的旧页面。已经进入原子保存流程的操作会完成历史和数据写入，不因断网拆分事务；客户端若超时，应刷新核实结果后手动重试。发布时必须同时包含 `action-guard.mjs` 和 `public/network-guard.js`；无需更改运行数据格式、密码或 systemd 配置。
+
 ### Colony Flow 关卡汇总
 
 竞品关卡页面的“项目选择”支持 Food Hunt 和 Colony Flow。Food Hunt 继续读取 `GemCrew/foodhunt/competitor-data.json`；Colony Flow 读取同一 NAS 共享下的 **`GemCrew/colonyflow/colonyflow.html`**。例如当前挂载点为 `/Volumes/ArtPuzzle` 时，完整位置为 `/Volumes/ArtPuzzle/GemCrew/colonyflow/colonyflow.html`。将汇总 HTML 原文件复制到这个位置即可，不需要拆出 JSON 或图片。文件可离线打开，服务只提取其中的压缩 JSON，不执行 HTML 中的脚本。
