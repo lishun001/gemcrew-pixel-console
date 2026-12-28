@@ -1,152 +1,22 @@
 import { guardedFetch as fetch } from '../network-guard.js?v=network2';
 import { checkGuideInversions } from './guide-inversions.js?v=guide-boxes1';
+import { competitorPreviews, drawCompetitorCanvas } from './competitor-preview.js';
+import { makeSide, placeholder, showMissingInfo, updateDetails } from './art-request-images.js';
+import { renderCards } from './render-cards.js';
 
 const $ = id => document.getElementById(id);
 let artRequests = [], artRequestRevision = null, levelsRevision = null, currentLevels = {};
-const competitorSummaries = new Map();
-const competitorNames = { foodhunt: 'Food Hunt', colonyflow: 'Colony Flow' };
+let requestsById = new Map(), requestRows = [];
+const cardRows = new WeakMap();
+let competitorSelectionVersion = 0;
 let productionTarget = null, productionBusy = false;
 let detailsRequestId = null, detailsRevision = null, detailsBusy = false;
 let deleteTarget = null, deleteBusy = false;
 
-function imageInfo(path) {
-  if (/^https?:\/\//i.test(path)) {
-    try { path = decodeURIComponent(new URL(path).pathname); } catch { return {}; }
-  }
-  const parts = (path.split(/[\\/]/).pop() || '').replace(/\.[^.]+$/, '').split('_');
-  const number = index => {
-    const value = Number(parts[index]);
-    return parts[0] === 'pattern' && /^[1-9]\d*$/.test(parts[index] || '') && Number.isSafeInteger(value) ? value : null;
-  };
-  const width = number(3), height = number(4);
-  return { cells: number(2), color: number(5), size: width && height ? `${width} × ${height}` : null };
-}
-
-function makeDetails(info = {}, missing = '无法识别') {
-  const details = document.createElement('div');
-  details.className = 'compare-details';
-  updateDetails(details, info, missing);
-  return details;
-}
-
-function updateDetails(details, info, missing = '无法识别') {
-  details.replaceChildren();
-  for (const [label, value] of [['方块数量', info.cells], ['颜色数', info.color == null ? null : `${info.color} 色`], ['图大小', info.size]]) {
-    const line = document.createElement('div');
-    const name = document.createElement('span');
-    name.textContent = label;
-    const content = document.createElement('strong');
-    content.textContent = value ?? missing;
-    line.append(name, content);
-    details.append(line);
-  }
-}
-
-function placeholder(wrap, message) {
-  const text = document.createElement('span');
-  text.className = 'placeholder';
-  text.textContent = message;
-  wrap.append(text);
-}
-
-function showMissingInfo(side, info) {
-  side.querySelector('.art-request-data-warning')?.remove();
-  const missing = [['方块数量', info.cells], ['颜色数', info.color], ['图大小', info.size]]
-    .filter(([, value]) => value == null).map(([label]) => label);
-  if (!missing.length) return;
-  const note = document.createElement('p');
-  note.className = 'art-request-data-warning';
-  note.textContent = `缺少${missing.join('、')}：文件名未提供完整数据。`;
-  side.append(note);
-}
-
-function readReferenceInfo(image, info, path) {
-  const parts = (path.split(/[\\/]/).pop() || '').replace(/\.[^.]+$/, '').split('_');
-  const columns = Number(parts[3]), rows = Number(parts[4]);
-  if (!info.size || !Number.isSafeInteger(columns) || !Number.isSafeInteger(rows) || columns * rows > 1000000 ||
-      columns > image.naturalWidth || rows > image.naturalHeight) return info;
-  const canvas = document.createElement('canvas');
-  canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  context.drawImage(image, 0, 0);
-  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-  const size = Math.min(canvas.width / columns, canvas.height / rows);
-  const left = (canvas.width - columns * size) / 2, top = (canvas.height - rows * size) / 2;
-  let cells = 0;
-  const colors = new Set();
-  for (let row = 0; row < rows; row++) {
-    for (let column = 0; column < columns; column++) {
-      const offset = (Math.floor(top + (row + .5) * size) * canvas.width + Math.floor(left + (column + .5) * size)) * 4;
-      if (!data[offset + 3]) continue;
-      cells++;
-      colors.add(`${data[offset]},${data[offset + 1]},${data[offset + 2]},${data[offset + 3]}`);
-    }
-  }
-  return { ...info, cells: info.cells ?? cells, color: info.color ?? colors.size };
-}
-
-async function setImageSource(image, path) {
-  if (/^https?:\/\//i.test(path)) {
-    const link = new URL(path);
-    if (link.username || link.password) throw new Error('图片链接无效');
-    image.referrerPolicy = 'no-referrer';
-    image.src = link.href;
-    return;
-  }
-  if (path.startsWith('/')) {
-    image.src = '/levels/api/image?path=' + encodeURIComponent(path);
-    return;
-  }
-  const response = await fetch('/levels/api/resolve-image', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: path }),
-  });
-  const result = await response.json();
-  if (!response.ok || !result.path) throw new Error(result.error || '图片路径无法识别');
-  if (image.isConnected) image.src = '/levels/api/image?path=' + encodeURIComponent(result.path);
-}
-
-function makeSide(label, path, levelId, source = null) {
-  const side = document.createElement('div');
-  side.className = 'compare-side';
-  const title = document.createElement('div');
-  title.className = 'compare-label';
-  title.textContent = label;
-  const imageWrap = document.createElement('div');
-  imageWrap.className = 'image-wrap';
-  const info = imageInfo(path);
-  const competitor = source?.type === 'competitor';
-  const details = makeDetails(info, competitor ? '正在读取' : path ? '无法识别' : '—');
-  if (competitor) {
-    const canvas = document.createElement('canvas');
-    canvas.className = 'art-request-competitor-canvas';
-    canvas.dataset.levelId = source.levelId;
-    canvas.dataset.project = source.project ?? 'foodhunt';
-    canvas.setAttribute('aria-label', `${competitorNames[canvas.dataset.project]} 第 ${source.levelId} 关美术参考图`);
-    imageWrap.append(canvas);
-  } else if (path) {
-    const image = document.createElement('img');
-    image.alt = levelId ? `${label} · 第 ${levelId} 关` : label;
-    image.loading = 'lazy';
-    image.onerror = () => {
-      image.remove();
-      placeholder(imageWrap, '图片无法读取');
-    };
-    if (label === '美术参考图' && (info.cells == null || info.color == null) && info.size) {
-      image.onload = () => {
-        try {
-          const extracted = readReferenceInfo(image, info, path);
-          updateDetails(details, extracted); showMissingInfo(side, extracted);
-        } catch { showMissingInfo(side, info); }
-      };
-    }
-    setImageSource(image, path).catch(() => { if (image.isConnected) image.onerror(); });
-    imageWrap.append(image);
-  } else {
-    placeholder(imageWrap, label === '美术制作图' ? '图片暂未制作' : '未配置参考图');
-  }
-  side.append(title, imageWrap, details);
-  if (path && !competitor) showMissingInfo(side, info);
-  return side;
+function setRequestRecords(items, revision) {
+  artRequests = items;
+  artRequestRevision = revision;
+  requestsById = new Map(items.map(request => [request.id, request]));
 }
 
 function madeImagePath(entry) {
@@ -342,10 +212,8 @@ function sameRequestMedia(previous, next) {
 
 function updateRequests(items, revision) {
   const updateInPlace = sameRequestMedia(artRequests, items);
-  artRequests = items;
-  artRequestRevision = revision;
+  setRequestRecords(items, revision);
   if (updateInPlace) {
-    const requestsById = new Map(items.map(request => [request.id, request]));
     for (const card of $('art-request-grid').querySelectorAll('[data-request-id]')) {
       updateManualDetails(card, requestsById.get(card.dataset.requestId), card.dataset.inactive === 'true');
     }
@@ -433,74 +301,53 @@ function makeAddCard() {
   return button;
 }
 
-async function getCompetitorSummary(project = 'foodhunt') {
-  if (!competitorSummaries.has(project)) {
-    const response = await fetch('/levels/api/competitor-data/summary?' + new URLSearchParams({ project }), { cache: 'no-store' });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || '无法读取竞品关卡。');
-    if (!Array.isArray(data.levels) || !data.palette || !data.revision) throw new Error('竞品关卡摘要格式异常。');
-    competitorSummaries.set(project, data);
-  }
-  return competitorSummaries.get(project);
-}
-
-function drawCompetitorCanvas(canvas, level, pixels, summary) {
-  canvas.width = level.width;
-  canvas.height = level.height;
-  const context = canvas.getContext('2d');
-  for (const [pixel, color] of pixels) {
-    context.fillStyle = summary.palette[color] || '#777';
-    context.fillRect(pixel % level.width, level.height - 1 - Math.floor(pixel / level.width), 1, 1);
-  }
-}
+const competitorMetadataReady = new WeakSet();
 
 async function loadCompetitorCanvases(canvases, project = 'foodhunt') {
   if (!canvases.length) return;
-  const summary = await getCompetitorSummary(project);
-  const byId = new Map(summary.levels.map(level => [Number(level.id), level]));
-  for (const canvas of canvases) {
-    const side = canvas.closest('.compare-side'), level = byId.get(Number(canvas.dataset.levelId));
+  const summary = await competitorPreviews.getSummary(project);
+  const current = canvases.filter(canvas => canvas.isConnected);
+  for (const canvas of current) {
+    const side = canvas.closest('.compare-side');
+    const level = summary.byId.get(Number(canvas.dataset.levelId));
     if (!side) continue;
     const valid = value => Number.isSafeInteger(value) && value > 0 ? value : null;
     const info = level ? { cells: valid(level.active), color: valid(level.colors), size: valid(level.width) && valid(level.height) ? `${level.width} × ${level.height}` : null } : {};
     updateDetails(side.querySelector('.compare-details'), info);
+    competitorMetadataReady.add(canvas);
     showMissingInfo(side, info);
     if (side.querySelector('.art-request-data-warning')) side.querySelector('.art-request-data-warning').textContent = '竞品目录缺少方块数量、颜色数或图大小，请检查参考关卡数据。';
   }
-  for (let start = 0; start < canvases.length; start += 64) {
-    const batch = canvases.slice(start, start + 64);
-    const params = new URLSearchParams({ revision: summary.revision, project });
-    for (const canvas of batch) params.append('id', canvas.dataset.levelId);
-    const response = await fetch('/levels/api/competitor-data/previews?' + params);
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || '无法读取竞品图片。');
-    const previews = new Map(data);
-    for (const canvas of batch) {
-      const id = Number(canvas.dataset.levelId);
-      const level = byId.get(id);
-      const pixels = previews.get(id);
-      if (!canvas.isConnected) continue;
-      if (level && pixels) drawCompetitorCanvas(canvas, level, pixels, summary);
-      else {
-        canvas.hidden = true;
-        const message = document.createElement('span');
-        message.className = 'placeholder';
-        message.textContent = '竞品图片无法读取';
-        canvas.after(message);
-      }
+  const previews = await competitorPreviews.getPixels(summary, current.map(canvas => canvas.dataset.levelId));
+  for (const canvas of current) {
+    if (!canvas.isConnected) continue;
+    const id = Number(canvas.dataset.levelId);
+    const level = summary.byId.get(id), pixels = previews.get(id);
+    if (level && pixels) drawCompetitorCanvas(canvas, level, pixels, summary.palette);
+    else {
+      canvas.hidden = true;
+      placeholder(canvas.parentElement, '竞品图片无法读取');
     }
   }
 }
 
+function showCompetitorPreviewFailure(canvas) {
+  if (!canvas.isConnected) return;
+  const side = canvas.closest('.compare-side');
+  if (side && !competitorMetadataReady.has(canvas)) {
+    updateDetails(side.querySelector('.compare-details'), {});
+  }
+  placeholder(canvas.parentElement, '竞品图片无法读取');
+  canvas.remove();
+}
+
 let previewObserver;
+let initialRender = true;
 function originKey(origin) {
   return JSON.stringify([origin.type, origin.levelId, origin.guideId, origin.mechanism, origin.levelPath, origin.referencePath]);
 }
-function render(levels, demands) {
-  previewObserver?.disconnect();
-  const grid = $('art-request-grid');
-  const fragment = document.createDocumentFragment();
-  const displayed = new Set();
+function buildRequestRows(levels, demands) {
+  const rows = [], displayed = new Set();
   const savedByOrigin = new Map(artRequests.filter(request => request.origin).map(request => [originKey(request.origin), request]));
   for (const demand of demands) {
     const entry = levels[demand.id];
@@ -511,26 +358,53 @@ function render(levels, demands) {
     const saved = savedByOrigin.get(originKey(origin));
     if (saved) {
       displayed.add(saved.id);
-      if (!saved.appliedAt && !saved.deletedAt) fragment.append(makeManualRequest(saved));
-      continue;
-    }
-    const pair = makePair(demand.id, `${demand.mechanism} · 美术参考：第 ${demand.guideId} 关`);
-    const columns = document.createElement('div');
-    columns.className = 'compare-columns';
-    columns.append(makeSide('美术参考图', guidePath, demand.guideId),
-      makeProductionSide({ origin }, madeImagePath(entry), demand.id));
-    pair.insertBefore(columns, pair.querySelector('.art-request-description'));
-    updateProductionFeedback(pair, { origin }, madeImagePath(entry), null, demand.id);
-    attachDeleteAction(pair, { origin });
-    fragment.append(pair);
+      if (!saved.appliedAt && !saved.deletedAt) rows.push({ requestId: saved.id, inactive: false });
+    } else rows.push({ demand, entry, guidePath, origin });
   }
-  for (const request of artRequests) if (!request.appliedAt && !request.deletedAt && !displayed.has(request.id)) fragment.append(makeManualRequest(request, request.origin?.type === 'inversion'));
-  fragment.append(makeAddCard());
-  grid.replaceChildren(fragment);
-  applyStatusFilter();
-  previewObserver = new IntersectionObserver(entries => {
+  for (const request of artRequests) {
+    if (!request.appliedAt && !request.deletedAt && !displayed.has(request.id)) {
+      rows.push({ requestId: request.id, inactive: request.origin?.type === 'inversion' });
+    }
+  }
+  return rows;
+}
+
+function rowIsActive(row) {
+  if (row.removed) return false;
+  if (!row.requestId) return true;
+  const request = requestsById.get(row.requestId);
+  return request && !request.appliedAt && !request.deletedAt;
+}
+
+function rowStatus(row) {
+  if (!row.requestId) return madeImagePath(row.entry) ? 'confirmed' : 'working';
+  const production = requestsById.get(row.requestId)?.production;
+  return production?.status || (production?.imagePath ? 'confirmed' : 'working');
+}
+
+function makeRequestCard(row) {
+  if (!rowIsActive(row)) return null;
+  if (row.requestId) return makeManualRequest(requestsById.get(row.requestId), row.inactive);
+  const { demand, entry, guidePath, origin } = row;
+  const pair = makePair(demand.id, `${demand.mechanism} · 美术参考：第 ${demand.guideId} 关`);
+  const columns = document.createElement('div');
+  columns.className = 'compare-columns';
+  columns.append(makeSide('美术参考图', guidePath, demand.guideId),
+    makeProductionSide({ origin }, madeImagePath(entry), demand.id));
+  pair.insertBefore(columns, pair.querySelector('.art-request-description'));
+  updateProductionFeedback(pair, { origin }, madeImagePath(entry), null, demand.id);
+  attachDeleteAction(pair, { origin });
+  return pair;
+}
+
+function render(levels, demands) {
+  previewObserver?.disconnect();
+  const grid = $('art-request-grid');
+  requestRows = buildRequestRows(levels, demands);
+  const currentObserver = new IntersectionObserver(entries => {
+    if (previewObserver !== currentObserver) return;
     const canvases = entries.filter(entry => entry.isIntersecting).map(entry => entry.target);
-    for (const canvas of canvases) previewObserver.unobserve(canvas);
+    for (const canvas of canvases) currentObserver.unobserve(canvas);
     const groups = new Map();
     for (const canvas of canvases) {
       const project = canvas.dataset.project;
@@ -538,29 +412,35 @@ function render(levels, demands) {
       groups.get(project).push(canvas);
     }
     for (const [project, group] of groups) loadCompetitorCanvases(group, project).catch(error => {
-      for (const canvas of group) {
-        if (!canvas.isConnected) continue;
-        const side = canvas.closest('.compare-side');
-        placeholder(canvas.parentElement, '竞品图片无法读取');
-        canvas.remove();
-        if (side && !competitorSummaries.has(project)) updateDetails(side.querySelector('.compare-details'), {});
-      }
+      if (previewObserver !== currentObserver) return;
+      for (const canvas of group) showCompetitorPreviewFailure(canvas);
       $('art-request-error').textContent = error.message || '无法读取竞品图片和关卡信息。';
       $('art-request-error').hidden = false;
     });
   }, { rootMargin: '200px' });
-  for (const canvas of grid.querySelectorAll('.art-request-competitor-canvas')) previewObserver.observe(canvas);
+  previewObserver = currentObserver;
+  renderCards(grid, [...requestRows, { add: true }], row => {
+    if (row.add) return makeAddCard();
+    const card = makeRequestCard(row);
+    if (!card) return null;
+    cardRows.set(card, row);
+    const filter = $('art-status-filter').value;
+    card.hidden = Boolean(filter && card.dataset.status !== filter);
+    for (const canvas of card.querySelectorAll('.art-request-competitor-canvas')) currentObserver.observe(canvas);
+    return card;
+  }, { progressive: true, preserveScroll: !initialRender, initial: initialRender });
+  initialRender = false;
+  applyStatusFilter();
 }
 
 function applyStatusFilter() {
   const status = $('art-status-filter').value;
-  const cards = [...$('art-request-grid').querySelectorAll('.art-request-pair')];
-  let visible = 0;
-  for (const card of cards) {
+  for (const card of $('art-request-grid').querySelectorAll('.art-request-pair')) {
     card.hidden = Boolean(status && card.dataset.status !== status);
-    if (!card.hidden) visible++;
   }
-  $('art-request-count').textContent = status ? `${visible} / ${cards.length} 项` : `${cards.length} 项`;
+  const rows = requestRows.filter(rowIsActive);
+  const visible = status ? rows.filter(row => rowStatus(row) === status).length : rows.length;
+  $('art-request-count').textContent = status ? `${visible} / ${rows.length} 项` : `${rows.length} 项`;
   $('art-filter-empty').hidden = !status || visible > 0;
 }
 
@@ -588,8 +468,9 @@ $('art-delete-form').onsubmit = async event => {
     const items = await response.json();
     if (response.status === 409 || response.status === 404) $('art-delete-refresh').hidden = false;
     if (!response.ok) throw new Error(items.error || '删除失败，请重试。');
-    artRequests = items;
-    artRequestRevision = response.headers.get('ETag');
+    setRequestRecords(items, response.headers.get('ETag'));
+    const row = cardRows.get(target.card);
+    if (row) row.removed = true;
     target.card.remove();
     applyStatusFilter();
     $('art-delete-dialog').close();
@@ -603,6 +484,7 @@ $('art-delete-form').onsubmit = async event => {
 };
 
 function updateSourceFields() {
+  const version = ++competitorSelectionVersion;
   const source = document.querySelector('input[name="art-request-source"]:checked').value;
   const useNas = source === 'nas';
   $('art-request-nas-wrap').hidden = !useNas;
@@ -612,21 +494,26 @@ function updateSourceFields() {
   $('art-request-competitor-id').disabled = useNas;
   $('art-request-competitor-id').required = !useNas;
   $('art-request-competitor-preview').hidden = useNas;
-  if (!useNas) loadCompetitorOptions().catch(error => {
-    $('art-request-status').textContent = error.message || '无法读取竞品关卡。';
+  if (!useNas) loadCompetitorOptions().then(() => {
+    if (version === competitorSelectionVersion && $('art-request-competitor-id').value) updateCompetitorSelection();
+  }).catch(error => {
+    if (version === competitorSelectionVersion) $('art-request-status').textContent = error.message || '无法读取竞品关卡。';
   });
 }
 
 async function loadCompetitorOptions() {
   const select = $('art-request-competitor-id');
   if (select.options.length > 1) return;
-  const summary = await getCompetitorSummary();
+  const version = competitorSelectionVersion;
+  const summary = await competitorPreviews.getSummary();
+  if (version !== competitorSelectionVersion) return;
   const options = summary.levels.map(level => new Option(`第 ${level.id} 关`, String(level.id)));
   select.replaceChildren(new Option('请选择竞品关卡', ''), ...options);
   select.disabled = false;
 }
 
 async function updateCompetitorSelection() {
+  const version = ++competitorSelectionVersion;
   const preview = $('art-request-competitor-preview');
   preview.replaceChildren();
   const id = Number($('art-request-competitor-id').value);
@@ -640,23 +527,26 @@ async function updateCompetitorSelection() {
   status.textContent = '正在读取竞品图片…';
   preview.append(status);
   try {
-    const summary = await getCompetitorSummary();
-    const level = summary.levels.find(item => Number(item.id) === id);
+    const summary = await competitorPreviews.getSummary();
+    if (version !== competitorSelectionVersion) return;
+    const level = summary.byId.get(id);
     if (!level) throw new Error('找不到该竞品关卡。');
-    const params = new URLSearchParams({ revision: summary.revision, id: String(id) });
-    const response = await fetch('/levels/api/competitor-data/previews?' + params);
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || '无法读取竞品图片。');
+    const data = await competitorPreviews.getPixels(summary, [id]);
+    if (version !== competitorSelectionVersion || !$('art-request-dialog').open) return;
+    const pixels = data.get(id);
+    if (!pixels) throw new Error('无法读取竞品图片。');
     const canvas = document.createElement('canvas');
     canvas.className = 'art-request-preview-canvas';
-    drawCompetitorCanvas(canvas, level, data[0][1], summary);
+    drawCompetitorCanvas(canvas, level, pixels, summary.palette);
     preview.replaceChildren(canvas);
   } catch (error) {
+    if (version !== competitorSelectionVersion) return;
     status.textContent = error.message || '无法读取竞品图片。';
   }
 }
 
 async function openAddDialog() {
+  competitorSelectionVersion++;
   $('art-request-form').reset();
   $('art-request-status').textContent = '';
   $('art-request-competitor-id').replaceChildren(new Option('请选择竞品关卡', ''));
@@ -666,9 +556,7 @@ async function openAddDialog() {
   try {
     const response = await fetch('/levels/api/art-requests', { cache: 'no-store' });
     if (!response.ok) throw new Error('无法读取美术需求，请检查服务连接或重新登录。');
-    artRequests = await response.json();
-    artRequestRevision = response.headers.get('ETag');
-    render(currentLevels, checkGuideInversions(currentLevels).inversions);
+    updateRequests(await response.json(), response.headers.get('ETag'));
     updateSourceFields();
     $('art-request-dialog').showModal();
   } catch (error) {
@@ -681,7 +569,12 @@ document.querySelectorAll('input[name="art-request-source"]').forEach(input => {
   input.addEventListener('change', updateSourceFields);
 });
 $('art-request-competitor-id').addEventListener('change', updateCompetitorSelection);
-$('art-request-close').onclick = $('art-request-cancel').onclick = () => $('art-request-dialog').close();
+function closeAddDialog() {
+  competitorSelectionVersion++;
+  $('art-request-dialog').close();
+}
+$('art-request-close').onclick = $('art-request-cancel').onclick = closeAddDialog;
+$('art-request-dialog').addEventListener('close', () => { competitorSelectionVersion++; });
 $('art-request-form').onsubmit = async event => {
   event.preventDefault();
   const sourceType = document.querySelector('input[name="art-request-source"]:checked').value;
@@ -702,8 +595,7 @@ $('art-request-form').onsubmit = async event => {
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '添加美术需求失败。');
-    artRequests = data;
-    artRequestRevision = response.headers.get('ETag');
+    setRequestRecords(data, response.headers.get('ETag'));
     $('art-request-dialog').close();
     $('art-request-error').hidden = true;
     render(currentLevels, checkGuideInversions(currentLevels).inversions);
@@ -785,8 +677,7 @@ $('art-feedback-apply').onclick = async () => {
     if (!response.ok) throw new Error(data.error || '应用失败，请重试。');
     currentLevels = data.levels;
     levelsRevision = response.headers.get('ETag');
-    artRequests = data.requests;
-    artRequestRevision = response.headers.get('X-Art-Requests-ETag');
+    setRequestRecords(data.requests, response.headers.get('X-Art-Requests-ETag'));
     for (const card of $('art-request-grid').querySelectorAll('[data-request-id]')) {
       if (card.dataset.requestId === target.requestId) card.remove();
     }
@@ -858,8 +749,7 @@ async function load() {
     const [levels, requests] = await Promise.all([levelsResponse.json(), requestsResponse.json()]);
     currentLevels = levels;
     levelsRevision = levelsResponse.headers.get('ETag');
-    artRequests = requests;
-    artRequestRevision = requestsResponse.headers.get('ETag');
+    setRequestRecords(requests, requestsResponse.headers.get('ETag'));
     const { inversions } = checkGuideInversions(levels);
     render(levels, inversions);
   } catch (error) {

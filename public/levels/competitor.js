@@ -1,14 +1,17 @@
 import { guardedFetch as fetch } from '../network-guard.js?v=network2';
 import { renderCards } from './render-cards.js';
+import { competitorPreviews, competitorNames as projectNames, drawCompetitorCanvas } from './competitor-preview.js';
+import { createCompetitorCard, createComparisonCard } from './competitor-card.js';
 
-const $=id=>document.getElementById(id);let catalog=[],palette={},observer,ownLevels={},comparison=false,showDetails=false,editing=false,editRevision=null,editDraft=[],dragIndex=null,addId=null,unlockClicks=0,unlockTimer=null;
+const $ = id => document.getElementById(id);
+let catalog = [], observer, ownLevels = {};
+let comparison = false, showDetails = false, editing = false;
+let editRevision = null, editDraft = [], dragIndex = null, addId = null;
+let unlockClicks = 0, unlockTimer = null;
 let catalogRevision;
 let project = 'foodhunt', projectRequest = 0, projectLoading = false;
 let levelRange = null, rangeBounds = null;
-const projectNames = { foodhunt: 'Food Hunt', colonyflow: 'Colony Flow' };
-let previewPixels = new Map();
-let previewLoads = new Map();
-const previewsPerRequest = 64;
+let previewSummary = null;
 let artRequestKeys = new Set(), artRequestsReady = false, artRequestReadVersion = 0;
 const importingArt = new Set();
 
@@ -129,46 +132,16 @@ window.addEventListener('pageshow', updateBackToTop);
 backToTop.onclick = () => window.scrollTo({ top: 0, behavior: 'instant' });
 updateBackToTop();
 
-async function requestPreviewBatch(ids, context) {
-  try {
-    const params = new URLSearchParams({ revision: context.revision, project: context.project });
-    for (const id of ids) params.append('id', id);
-    const response = await fetch('/levels/api/competitor-data/previews?' + params);
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || '无法加载竞品图片，请刷新页面。');
-    for (const [id, pixels] of result) context.pixels.set(id, pixels);
-  } finally {
-    for (const id of ids) context.loads.delete(id);
-  }
-}
-
 async function loadVisiblePreviews(canvases) {
-  const context = { revision: catalogRevision, project, pixels: previewPixels, loads: previewLoads, palette };
-  const missing = [];
-  const existing = new Set();
+  const summary = previewSummary;
+  if (!summary) return;
   const visible = canvases.map(canvas => ({ canvas, level: catalog[Number(canvas.dataset.index)] }));
-  for (const id of new Set(visible.map(({ level }) => Number(level.id)))) {
-    if (context.pixels.has(id)) continue;
-    if (context.loads.has(id)) existing.add(context.loads.get(id));
-    else missing.push(id);
-  }
-  for (let index = 0; index < missing.length; index += previewsPerRequest) {
-    const batch = missing.slice(index, index + previewsPerRequest);
-    const request = requestPreviewBatch(batch, context);
-    for (const id of batch) context.loads.set(id, request);
-    existing.add(request);
-  }
-  await Promise.all(existing);
-
+  const pixels = await competitorPreviews.getPixels(summary, visible.map(({ level }) => level.id));
   for (const { canvas, level } of visible) {
     if (!canvas.isConnected) continue;
-    canvas.width = level.width;
-    canvas.height = level.height;
-    const context2d = canvas.getContext('2d');
-    for (const [pixel, color] of context.pixels.get(Number(level.id))) {
-      context2d.fillStyle = context.palette[color] || '#777';
-      context2d.fillRect(pixel % level.width, level.height - 1 - Math.floor(pixel / level.width), 1, 1);
-    }
+    const values = pixels.get(Number(level.id));
+    if (!values) throw new Error('无法读取竞品图片，请刷新页面。');
+    drawCompetitorCanvas(canvas, level, values, summary.palette);
   }
 }
 
@@ -179,8 +152,7 @@ async function loadProject() {
   setLevelRangeOpen(false); rangeBounds = null;
   $('competitor-range-help').textContent = '正在读取当前项目的关卡范围…';
   observer?.disconnect(); observer = null;
-  catalog = []; palette = {}; catalogRevision = null;
-  previewPixels = new Map(); previewLoads = new Map();
+  catalog = []; previewSummary = null; catalogRevision = null;
   renderCards($('competitor-grid'), [], () => null);
   $('competitor-preview-error').hidden = true;
   $('competitor-empty').hidden = true;
@@ -192,19 +164,16 @@ async function loadProject() {
   const controls = ['competitor-colors', 'competitor-mode', 'compare-status', 'reset-competitor', 'compare-mode', 'competitor-edit', 'competitor-range-toggle'];
   for (const id of controls) $(id).disabled = true;
   try {
-    const response = await fetch('/levels/api/competitor-data/summary?' + new URLSearchParams({ project }), { cache: 'no-store' });
-    const data = await response.json();
+    const data = await competitorPreviews.getSummary(project, { refresh: true });
     if (request !== projectRequest) return;
-    if (!response.ok) throw new Error(data.error || '无法读取竞品数据。');
-    if (!Array.isArray(data.levels) || !data.palette || !data.revision) throw new Error('竞品关卡摘要格式异常。');
-    catalog = data.levels; palette = data.palette; catalogRevision = data.revision;
+    catalog = data.levels; previewSummary = data; catalogRevision = data.revision;
     if (catalog.length) {
       rangeBounds = catalog.reduce((bounds, level) => ({ min: Math.min(bounds.min, level.id), max: Math.max(bounds.max, level.id) }), { min: Infinity, max: -Infinity });
       $('competitor-range-help').textContent = `${projectNames[project]}：第 ${rangeBounds.min}～${rangeBounds.max} 关，包含首尾；与左侧筛选共同生效。`;
     }
     for (const n of [...new Set(catalog.map(level => level.colors))].sort((a, b) => a - b)) $('competitor-colors').add(new Option(`${n} 色`, n));
     $('competitor-empty').textContent = '没有符合条件的关卡。';
-    render({ progressive: true });
+    render({ progressive: true, initial: true });
     refreshArtRequests().catch(error => {
       if (request !== projectRequest) return;
       $('competitor-preview-error').textContent = error.message;
@@ -224,11 +193,12 @@ async function loadProject() {
 }
 $('competitor-project').onchange = () => { if (!editing) { window.scrollTo({ top: 0, behavior: 'instant' }); loadProject(); } };
 
-function render({ progressive = false } = {}) {
+function render({ initial = false } = {}) {
   observer?.disconnect();
   const error = $('competitor-preview-error');
   error.hidden = true;
   const currentObserver = new IntersectionObserver(entries => {
+    if (observer !== currentObserver) return;
     const canvases = [];
     for (const entry of entries) {
       if (entry.isIntersecting) {
@@ -261,50 +231,148 @@ function render({ progressive = false } = {}) {
     }
   });
   renderCards($('competitor-grid'), rows, ({ level, index }) => {
-    let card=document.createElement('article');card.className='card';let wrap=document.createElement('div');wrap.className='image-wrap';let canvas=document.createElement('canvas');canvas.dataset.index=index;canvas.setAttribute('aria-label',`第 ${level.id} 关图片`);canvas.className='competitor-canvas';wrap.append(canvas);let body=document.createElement('div');body.className='card-body';let title=document.createElement('div');title.className='card-title';let name=document.createElement('div');name.textContent=`第 ${level.id} 关`;let info=document.createElement('button');info.className='info-button';info.textContent='ⓘ';info.setAttribute('aria-label',`查看第 ${level.id} 关信息`);info.onclick=()=>{$('competitor-title').textContent=`第 ${level.id} 关信息`;$('competitor-cells').textContent=level.active;$('competitor-size').textContent=`${level.width} × ${level.height}`;$('competitor-color').textContent=`${level.colors} 色`;$('competitor-info').showModal();};name.append(info);title.append(name);let details=document.createElement('div');details.className='card-details';details.textContent=`${level.active} 格　${level.colors} 色`;body.append(title,details);card.append(wrap,body);if(comparison){const pair=document.createElement('section');pair.className='compare-pair';const heading=document.createElement('div');heading.className='compare-heading';const headingText=document.createElement('span');headingText.textContent=`第 ${level.id} 关`;const displayed=editing ? editDraft[level.id-1] : ownLevels[level.id];const review=reviewOf(displayed);const reviewButton=document.createElement('button');reviewButton.type='button';reviewButton.className='compare-review-button '+(review?.status||'unselected');reviewButton.textContent=review?.status==='confirmed'?'✓':review?.status==='revision'?'✎':review?.status==='modified'?'改':'?';reviewButton.setAttribute('aria-label',`第 ${level.id} 关确认状态：${review?.status==='confirmed'?'已确认':review?.status==='revision'?'待修改':review?.status==='modified'?'已修改':'待定'}`);reviewButton.title=reviewButton.getAttribute('aria-label');reviewButton.disabled=editing||level.id>1500;if(level.id>1500)reviewButton.title='GemCrew 仅支持第 1～1500 关，当前只展示竞品图片';reviewButton.onclick=()=>openCompareReview(level.id);const reviewGroup=document.createElement('div');reviewGroup.className='compare-review-group';if(review?.status==='revision' && review.note){const note=document.createElement('span');note.className='compare-review-note';note.textContent=review.note;note.title=review.note;reviewGroup.append(note);}reviewGroup.append(artRequestButton(level.id),reviewButton);heading.append(headingText,reviewGroup);pair.append(heading);const columns=document.createElement('div');columns.className='compare-columns';const own=document.createElement('div');own.className='compare-side';const ownLabel=document.createElement('div');ownLabel.className='compare-label';ownLabel.textContent='GEMCREW';const ownWrap=document.createElement('div');ownWrap.className='image-wrap';const entry=displayed,path=typeof entry==='string'?entry:entry?.path;if(path){const img=document.createElement('img');img.loading='lazy';img.alt=`GemCrew 第 ${level.id} 关`;img.src='/levels/api/image?path='+encodeURIComponent(path);img.onerror=()=>{img.remove();const msg=document.createElement('span');msg.className='placeholder';msg.textContent='图片无法读取';ownWrap.append(msg);};ownWrap.append(img);}else{const msg=document.createElement('span');msg.className='placeholder';msg.textContent='暂未配置图片';ownWrap.append(msg);}if(editing && level.id<=1500){ownWrap.classList.add('compare-edit-target');ownWrap.ondragover=e=>{e.preventDefault();e.dataTransfer.dropEffect='move';};ownWrap.ondrop=e=>{e.preventDefault();if(dragIndex===null||dragIndex===level.id-1)return;const moved=editDraft.splice(dragIndex,1)[0];editDraft.splice(level.id-1,0,moved);dragIndex=null;const y=window.scrollY;render();window.scrollTo(0,y);};if(path){ownWrap.draggable=true;ownWrap.ondragstart=e=>{dragIndex=level.id-1;e.dataTransfer.setData('text/plain',String(dragIndex));e.dataTransfer.effectAllowed='move';};ownWrap.ondragend=()=>{dragIndex=null;};}}if(!path && level.id>=1 && level.id<=1500){ownWrap.classList.add('empty-entry');ownWrap.setAttribute('role','button');ownWrap.tabIndex=0;ownWrap.setAttribute('aria-label',`添加第 ${level.id} 关图片`);ownWrap.onclick=()=>openCompareAdd(level.id);ownWrap.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openCompareAdd(level.id);}};}own.append(ownLabel,ownWrap);let note=null;if(entry && typeof entry==='object' && entry.imageNote){note=document.createElement('div');note.className='compare-image-note';const label=document.createElement('strong');label.textContent='图片备注';const content=document.createElement('div');content.textContent=entry.imageNote;note.append(label,content);}const parts=(path||'').split('/').pop().replace(/\.[^.]+$/,'').split('_');const valid=parts[0]==='pattern' && /^\d+$/.test(parts[2]||'') && /^\d+$/.test(parts[3]||'') && /^\d+$/.test(parts[4]||'') && /^\d+$/.test(parts[5]||'');own.append(compareDetails(valid?parts[2]:path?'无法识别':'未配置',valid?`${parts[3]} × ${parts[4]}`:path?'无法识别':'未配置',valid?`${parts[5]} 色`:path?'无法识别':'未配置'));if(note)own.append(note);const competitor=document.createElement('div');competitor.className='compare-side';const compLabel=document.createElement('div');compLabel.className='compare-label';compLabel.textContent=projectNames[project];competitor.append(compLabel,wrap);competitor.append(compareDetails(level.active,`${level.width} × ${level.height}`,`${level.colors} 色`));columns.append(own,competitor);pair.append(columns);currentObserver.observe(canvas);
-    return pair;
-  }
-    currentObserver.observe(canvas);
-    return card;
-  }, progressive);
+    const entry = editing ? editDraft[level.id - 1] : ownLevels[level.id];
+    const view = comparison ? createComparisonCard({
+      level, index, entry, review: reviewOf(entry), editing, projectName: projectNames[project],
+      artButton: artRequestButton(level.id),
+      onReview: () => openCompareReview(level.id),
+      onAdd: () => openCompareAdd(level.id),
+      onMove: moveOwnLevel,
+      onDragStart: index => { dragIndex = index; },
+      onDragEnd: () => { dragIndex = null; },
+    }) : createCompetitorCard({
+      level, index,
+      onInfo: () => showCompareInfo(`第 ${level.id} 关信息`, level.active, `${level.width} × ${level.height}`, `${level.colors} 色`),
+    });
+    currentObserver.observe(view.canvas);
+    return view.card;
+  }, editing ? false : { progressive: true, preserveScroll: !initial, initial });
   $('competitor-count').textContent = `${rows.length} 关`;
   $('competitor-empty').hidden = rows.length !== 0;
 }
-$('competitor-close').onclick=$('competitor-back').onclick=()=>$('competitor-info').close();$('competitor-colors').onchange=$('competitor-mode').onchange=$('compare-status').onchange=render;$('reset-competitor').onclick=()=>{$('competitor-colors').value='';$('competitor-mode').value='';$('compare-status').value='';clearLevelRange();render({progressive:true});};$('competitor-clean').onclick=()=>{let active=$('competitor-grid').classList.toggle('clean-view');$('competitor-clean').setAttribute('aria-pressed',String(active));$('competitor-clean').textContent=active?'退出纯净模式':'纯净模式';};loadProject();
+$('competitor-close').onclick = $('competitor-back').onclick = () => $('competitor-info').close();
+$('competitor-colors').onchange = $('competitor-mode').onchange = $('compare-status').onchange = render;
+$('reset-competitor').onclick = () => {
+  $('competitor-colors').value = '';
+  $('competitor-mode').value = '';
+  $('compare-status').value = '';
+  clearLevelRange();
+  render();
+};
+$('competitor-clean').onclick = () => {
+  const active = $('competitor-grid').classList.toggle('clean-view');
+  $('competitor-clean').setAttribute('aria-pressed', String(active));
+  $('competitor-clean').textContent = active ? '退出纯净模式' : '纯净模式';
+};
+loadProject();
 
-$('compare-mode').onclick=async()=>{if(editing||projectLoading||!catalog.length)return;if(!comparison){try{const response=await fetch('/levels/api/levels',{cache:'no-store'});if(!response.ok)throw Error();ownLevels=await response.json();await refreshArtRequests();}catch{alert('无法读取关卡或美术需求数据，请重新登录或检查服务。');return;}}comparison=!comparison;if(!comparison){$('competitor-edit').hidden=true;unlockClicks=0;}$('compare-info-controls').hidden=!comparison;$('competitor-grid').classList.toggle('compare-grid',comparison);$('competitor-grid').classList.toggle('compare-show-details',comparison && showDetails);$('compare-mode').setAttribute('aria-pressed',String(comparison));$('compare-mode').textContent=comparison?'退出 1v1 对比':'1v1 关卡图对比';render();};
+function updateComparisonControls() {
+  $('compare-info-controls').hidden = !comparison;
+  $('competitor-grid').classList.toggle('compare-grid', comparison);
+  $('competitor-grid').classList.toggle('compare-show-details', comparison && showDetails);
+  $('compare-mode').setAttribute('aria-pressed', String(comparison));
+  $('compare-mode').textContent = comparison ? '退出 1v1 对比' : '1v1 关卡图对比';
+}
 
-function showCompareInfo(title,cells,size,color){$('competitor-title').textContent=title;$('competitor-cells').textContent=cells;$('competitor-size').textContent=size;$('competitor-color').textContent=color;$('competitor-info').showModal();}
+$('compare-mode').onclick = async () => {
+  if (editing || projectLoading || !catalog.length) return;
+  if (!comparison) {
+    try {
+      const response = await fetch('/levels/api/levels', { cache: 'no-store' });
+      if (!response.ok) throw Error();
+      ownLevels = await response.json();
+      await refreshArtRequests();
+    } catch {
+      alert('无法读取关卡或美术需求数据，请重新登录或检查服务。');
+      return;
+    }
+  }
+  comparison = !comparison;
+  if (!comparison) { $('competitor-edit').hidden = true; unlockClicks = 0; }
+  updateComparisonControls();
+  render();
+};
 
-function compareDetails(cells,size,color){const block=document.createElement('div');block.className='compare-details';for(const [label,value] of [['方块数量',cells],['颜色数',color],['图大小',size]]){const line=document.createElement('div');const name=document.createElement('span');name.textContent=label;const val=document.createElement('strong');val.textContent=value;line.append(name,val);block.append(line);}return block;}
-$('compare-info-toggle').onclick=()=>{showDetails=!showDetails;$('competitor-grid').classList.toggle('compare-show-details',showDetails);$('compare-info-toggle').setAttribute('aria-pressed',String(showDetails));$('compare-info-toggle').textContent=showDetails?'隐藏关卡信息':'显示关卡信息';};
+function showCompareInfo(title, cells, size, color) {
+  $('competitor-title').textContent = title;
+  $('competitor-cells').textContent = cells;
+  $('competitor-size').textContent = size;
+  $('competitor-color').textContent = color;
+  $('competitor-info').showModal();
+}
 
-let reviewingId=null, reviewingSnapshot, reviewingBusy=false;
-function openCompareReview(id){$('compare-apply-status').textContent='';reviewingId=id;reviewingSnapshot=JSON.stringify(ownLevels[id] ?? null);const review=reviewOf(ownLevels[id]) || {};$('compare-review-title').textContent=`第 ${id} 关确认`;document.querySelectorAll('input[name="compare-review-status"]').forEach(el=>el.checked=el.value===(review.status||''));$('compare-review-note').value=review.note||'';$('compare-modified-path').value=review.modifiedPath||'';updateModifiedPath();$('compare-review-dialog').showModal();}
-$('compare-review-close').onclick=$('compare-review-cancel').onclick=()=>{if(!reviewingBusy)$('compare-review-dialog').close();};
-$('compare-review-form').onsubmit=async event=>{
+function moveOwnLevel(index) {
+  if (dragIndex === null || dragIndex === index) return;
+  const moved = editDraft.splice(dragIndex, 1)[0];
+  editDraft.splice(index, 0, moved);
+  dragIndex = null;
+  const y = window.scrollY;
+  render();
+  window.scrollTo(0, y);
+}
+
+$('compare-info-toggle').onclick = () => {
+  showDetails = !showDetails;
+  $('competitor-grid').classList.toggle('compare-show-details', showDetails);
+  $('compare-info-toggle').setAttribute('aria-pressed', String(showDetails));
+  $('compare-info-toggle').textContent = showDetails ? '隐藏关卡信息' : '显示关卡信息';
+};
+
+let reviewingId = null, reviewingSnapshot, reviewingBusy = false;
+function openCompareReview(id) {
+  $('compare-apply-status').textContent = '';
+  reviewingId = id;
+  reviewingSnapshot = JSON.stringify(ownLevels[id] ?? null);
+  const review = reviewOf(ownLevels[id]) || {};
+  $('compare-review-title').textContent = `第 ${id} 关确认`;
+  document.querySelectorAll('input[name="compare-review-status"]').forEach(input => {
+    input.checked = input.value === (review.status || '');
+  });
+  $('compare-review-note').value = review.note || '';
+  $('compare-modified-path').value = review.modifiedPath || '';
+  updateModifiedPath();
+  $('compare-review-dialog').showModal();
+}
+$('compare-review-close').onclick = $('compare-review-cancel').onclick = () => {
+  if (!reviewingBusy) $('compare-review-dialog').close();
+};
+$('compare-review-form').onsubmit = async event => {
   event.preventDefault();
-  if(reviewingBusy)return;
-  reviewingBusy=true;
-  const controls=[...$('compare-review-form').elements];
-  for(const control of controls)control.disabled=true;
+  if (reviewingBusy) return;
+  reviewingBusy = true;
+  const controls = [...$('compare-review-form').elements];
+  for (const control of controls) control.disabled = true;
   try {
-    const response=await fetch('/levels/api/levels',{cache:'no-store'});
-    if(!response.ok)throw Error();
-    const current=await response.json();
-    if(JSON.stringify(current[reviewingId]??null)!==reviewingSnapshot){alert('该关卡已被修改，请退出对比模式后重新进入，再重试。');return;}
-    const existing=current[reviewingId];
-    const entry=typeof existing==='string'?{path:existing}:{...(existing||{})};
-    const status=document.querySelector('input[name="compare-review-status"]:checked')?.value||'';
-    const note=$('compare-review-note').value.trim(),modifiedPath=$('compare-modified-path').value.trim();
-    setReview(entry,status||note||modifiedPath?{...reviewOf(entry),status,note,modifiedPath}:null);
-    if(Object.keys(entry).some(key=>key!=='path')||entry.path)current[reviewingId]=entry;else delete current[reviewingId];
-    const saved=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','If-Match':response.headers.get('ETag'),'X-Level-Action':'compare-review'},body:JSON.stringify(current)});
-    if(saved.status===409){alert('其他人刚刚修改了数据，请重试。');return;}
-    if(!saved.ok)throw Error();
-    ownLevels=current;$('compare-review-dialog').close();render();
-  }catch{alert('保存失败，请检查服务连接并重试。');}
-  finally{reviewingBusy=false;for(const control of controls)control.disabled=false;}
+    const response = await fetch('/levels/api/levels', { cache: 'no-store' });
+    if (!response.ok) throw Error();
+    const current = await response.json();
+    if (JSON.stringify(current[reviewingId] ?? null) !== reviewingSnapshot) {
+      alert('该关卡已被修改，请退出对比模式后重新进入，再重试。');
+      return;
+    }
+    const existing = current[reviewingId];
+    const entry = typeof existing === 'string' ? { path: existing } : { ...(existing || {}) };
+    const status = document.querySelector('input[name="compare-review-status"]:checked')?.value || '';
+    const note = $('compare-review-note').value.trim();
+    const modifiedPath = $('compare-modified-path').value.trim();
+    setReview(entry, status || note || modifiedPath ? { ...reviewOf(entry), status, note, modifiedPath } : null);
+    if (Object.keys(entry).some(key => key !== 'path') || entry.path) current[reviewingId] = entry;
+    else delete current[reviewingId];
+    const saved = await fetch('/levels/api/levels', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': response.headers.get('ETag'), 'X-Level-Action': 'compare-review' },
+      body: JSON.stringify(current),
+    });
+    if (saved.status === 409) { alert('其他人刚刚修改了数据，请重试。'); return; }
+    if (!saved.ok) throw Error();
+    ownLevels = current;
+    $('compare-review-dialog').close();
+    render();
+  } catch { alert('保存失败，请检查服务连接并重试。'); }
+  finally {
+    reviewingBusy = false;
+    for (const control of controls) control.disabled = false;
+  }
 };
 
 function updateModifiedPath() {
@@ -431,12 +499,70 @@ $('compare-create-form').onsubmit = async event => {
   }
 };
 
-function setCompareEditing(active){editing=active;$('competitor-range-toggle').hidden=active;if(active)setLevelRangeOpen(false);$('competitor-edit').hidden=true;$('competitor-cancel').hidden=!active;$('competitor-save').hidden=!active;for(const id of ['competitor-project','competitor-colors','competitor-mode','compare-status','reset-competitor','compare-mode'])$(id).disabled=active;if(active){$('competitor-colors').value='';$('competitor-mode').value='';$('compare-status').value='';}render();}
-function unlockEdit(){if(editing||projectLoading||!catalog.length)return;clearTimeout(unlockTimer);if(++unlockClicks>=8){$('competitor-edit').hidden=false;unlockClicks=0;}}
-$('competitor-unlock').onclick=unlockEdit;$('competitor-unlock').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();unlockEdit();}};
-$('competitor-edit').onclick=async()=>{try{const response=await fetch('/levels/api/levels',{cache:'no-store'});if(!response.ok)throw Error();ownLevels=await response.json();editRevision=response.headers.get('ETag');if(!editRevision)throw Error();editDraft=Array.from({length:1500},(_,i)=>ownLevels[i+1]??null);if(!comparison){comparison=true;$('compare-info-controls').hidden=false;$('competitor-grid').classList.add('compare-grid');$('competitor-grid').classList.toggle('compare-show-details',showDetails);$('compare-mode').setAttribute('aria-pressed','true');$('compare-mode').textContent='退出 1v1 对比';}setCompareEditing(true);}catch{alert('无法读取当前关卡，请检查服务连接或重新登录。');}};
-$('competitor-cancel').onclick=()=>{if(confirm('放弃本次添加和拖动的修改吗？')){editDraft=[];setCompareEditing(false);}};
-$('competitor-save').onclick=async()=>{const next={...ownLevels};for(let i=1;i<=1500;i++){if(editDraft[i-1])next[i]=editDraft[i-1];else delete next[i];}try{const response=await fetch('/levels/api/levels',{method:'POST',headers:{'Content-Type':'application/json','If-Match':editRevision,'X-Level-Action':'reorder-delete'},body:JSON.stringify(next)});if(response.status===409){alert('其他人已修改关卡。请取消编辑、重新进入后再试，以免覆盖他人的内容。');return;}if(!response.ok)throw Error();ownLevels=next;editDraft=[];setCompareEditing(false);alert('关卡调整已保存。');}catch{alert('保存失败，请检查服务连接后重试；当前草稿仍保留。');}};
+function setCompareEditing(active) {
+  editing = active;
+  $('competitor-range-toggle').hidden = active;
+  if (active) setLevelRangeOpen(false);
+  $('competitor-edit').hidden = true;
+  $('competitor-cancel').hidden = !active;
+  $('competitor-save').hidden = !active;
+  for (const id of ['competitor-project', 'competitor-colors', 'competitor-mode', 'compare-status', 'reset-competitor', 'compare-mode']) {
+    $(id).disabled = active;
+  }
+  if (active) {
+    $('competitor-colors').value = '';
+    $('competitor-mode').value = '';
+    $('compare-status').value = '';
+  }
+  render();
+}
+function unlockEdit() {
+  if (editing || projectLoading || !catalog.length) return;
+  clearTimeout(unlockTimer);
+  if (++unlockClicks >= 8) { $('competitor-edit').hidden = false; unlockClicks = 0; }
+}
+$('competitor-unlock').onclick = unlockEdit;
+$('competitor-unlock').onkeydown = event => {
+  if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); unlockEdit(); }
+};
+$('competitor-edit').onclick = async () => {
+  try {
+    const response = await fetch('/levels/api/levels', { cache: 'no-store' });
+    if (!response.ok) throw Error();
+    ownLevels = await response.json();
+    editRevision = response.headers.get('ETag');
+    if (!editRevision) throw Error();
+    editDraft = Array.from({ length: 1500 }, (_, index) => ownLevels[index + 1] ?? null);
+    if (!comparison) { comparison = true; updateComparisonControls(); }
+    setCompareEditing(true);
+  } catch { alert('无法读取当前关卡，请检查服务连接或重新登录。'); }
+};
+$('competitor-cancel').onclick = () => {
+  if (confirm('放弃本次添加和拖动的修改吗？')) { editDraft = []; setCompareEditing(false); }
+};
+$('competitor-save').onclick = async () => {
+  const next = { ...ownLevels };
+  for (let id = 1; id <= 1500; id++) {
+    if (editDraft[id - 1]) next[id] = editDraft[id - 1];
+    else delete next[id];
+  }
+  try {
+    const response = await fetch('/levels/api/levels', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': editRevision, 'X-Level-Action': 'reorder-delete' },
+      body: JSON.stringify(next),
+    });
+    if (response.status === 409) {
+      alert('其他人已修改关卡。请取消编辑、重新进入后再试，以免覆盖他人的内容。');
+      return;
+    }
+    if (!response.ok) throw Error();
+    ownLevels = next;
+    editDraft = [];
+    setCompareEditing(false);
+    alert('关卡调整已保存。');
+  } catch { alert('保存失败，请检查服务连接后重试；当前草稿仍保留。'); }
+};
 let addSnapshot;
 function openCompareAdd(id) {
   addId=id;

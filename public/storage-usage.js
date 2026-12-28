@@ -4,7 +4,7 @@ const status = document.getElementById('storage-usage-status');
 const records = document.getElementById('storage-usage-records');
 const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
 const sizeFormat = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 1 });
-let loading = false;
+let activeRequest = null, requestVersion = 0;
 
 function formatSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
@@ -13,14 +13,20 @@ function formatSize(bytes) {
 }
 
 async function loadStorageUsage() {
-  if (loading) return;
-  loading = true;
+  if (activeRequest) return;
+  const version = ++requestVersion;
+  const controller = new AbortController();
+  activeRequest = controller;
+  const timer = setTimeout(() => controller.abort(), 5000);
   status.textContent = '正在读取记录文件大小…';
   status.hidden = false;
   try {
-    const response = await fetch('/api/storage-usage', { headers: { 'X-GemCrew-Console': '1' } });
+    const response = await fetch('/api/storage-usage', {
+      headers: { 'X-GemCrew-Console': '1' }, cache: 'no-store', signal: controller.signal,
+    });
     if (!response.ok) throw new Error('无法读取记录文件大小，请关闭后重试。');
     const data = await response.json();
+    if (version !== requestVersion) return;
     total.textContent = formatSize(data.totalBytes);
     total.title = `${data.totalBytes.toLocaleString('zh-CN')} 字节`;
 
@@ -38,17 +44,26 @@ async function loadStorageUsage() {
     records.hidden = false;
     status.hidden = true;
   } catch {
+    if (version !== requestVersion) return;
     total.textContent = '—';
     total.removeAttribute('title');
     records.hidden = true;
-    status.textContent = '无法读取记录文件大小，请关闭后重试。';
+    status.textContent = controller.signal.aborted ? '读取记录文件大小超时，请关闭后重试。' : '无法读取记录文件大小，请关闭后重试。';
   } finally {
-    loading = false;
+    clearTimeout(timer);
+    if (activeRequest === controller) activeRequest = null;
   }
+}
+
+function cancelStorageRead() {
+  requestVersion++;
+  activeRequest?.abort();
+  activeRequest = null;
 }
 
 storage.addEventListener('toggle', () => {
   if (storage.open) loadStorageUsage();
+  else cancelStorageRead();
 });
 document.addEventListener('click', event => {
   if (storage.open && !storage.contains(event.target)) storage.open = false;
@@ -58,4 +73,5 @@ storage.addEventListener('keydown', event => {
   storage.open = false;
   storage.querySelector('summary').focus();
 });
+window.addEventListener('pagehide', cancelStorageRead);
 loadStorageUsage();
