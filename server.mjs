@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { isIPv4 } from 'node:net';
 import { constants } from 'node:fs';
-import { open, readdir, realpath, readFile, stat, lstat, mkdtemp, rm } from 'node:fs/promises';
+import { open, opendir, readdir, realpath, readFile, stat, lstat, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { tmpdir, homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
