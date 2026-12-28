@@ -1,5 +1,9 @@
 import { guardedFetch as fetch, networkNotice } from '../network-guard.js?v=network2';
 import { renderCards } from './render-cards.js';
+import { pathOf, hasLevelInfo, meta, matchesUaFilter, summarizeLevels, selectLevelRows, normalizedActualId, actualIdConflict } from './level-model.js';
+import { createImagePreview } from './image-preview.js';
+import { createLevelCard } from './level-card.js';
+import { renderHistory } from './history-view.js';
 import { checkGuideInversions, mechanisms, guideProps } from './guide-inversions.js?v=guide-boxes1';
 
 const $ = id => document.getElementById(id);
@@ -14,25 +18,13 @@ window.addEventListener('scroll', updateBackToTop, { passive: true });
 window.addEventListener('pageshow', updateBackToTop);
 backToTop.onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 updateBackToTop();
-function pathOf(entry) { return typeof entry === 'string' ? entry : (entry && typeof entry.path === 'string' ? entry.path : ''); }
-function hasLevelInfo(entry) { return entry !== null && typeof entry === 'object' && /^\d+$/.test(String(entry.actualLevelId ?? '').trim()); }
-function matchesUaFilter(entry, filter) {
-  if (!filter) return true;
-  if (!pathOf(entry)) return false;
-  if (filter === 'pending') return hasLevelInfo(entry) && entry?.uaProduced !== true;
-  return entry?.uaProduced === true && entry.uaProducer === filter;
-}
-function meta(path) {
-  const name = path.split('/').pop() || '';
-  const parts = name.replace(/\.[^.]+$/, '').split('_');
-  return { name, cells: /^\d+$/.test(parts[2] || '') && parts[0] === 'pattern' ? parts[2] : '', width: /^\d+$/.test(parts[3] || '') && parts[0] === 'pattern' ? parts[3] : '', height: /^\d+$/.test(parts[4] || '') && parts[0] === 'pattern' ? parts[4] : '', mode: parts[0] === 'pattern' && ['shape','full'].includes(parts[1]) ? parts[1] : '', color: parts[0] === 'pattern' && /^\d+$/.test(parts[5] || '') ? parts[5] : '' };
-}
 function updateOptions() {
   const current = $('colors').value;
-  const colors = [...new Set(Object.values(levels).filter(Boolean).map(p => meta(pathOf(p)).color).filter(Boolean))].sort((a,b) => Number(a)-Number(b));
+  const summary = summarizeLevels(levels);
+  const colors = summary.colors;
   $('colors').replaceChildren(new Option('全部颜色数', ''), ...colors.map(c => new Option(`${c} 色`, c)));
   if (colors.includes(current)) $('colors').value = current;
-  const names = [...new Set([...mechanisms, ...Object.values(levels).flatMap(mechanismsOf), ...selectedMechanisms])];
+  const names = [...new Set([...mechanisms, ...summary.mechanisms, ...selectedMechanisms])];
   const fragment = document.createDocumentFragment();
   for (const name of names) {
     const label = document.createElement('label');
@@ -48,12 +40,6 @@ function updateOptions() {
   }
   $('mechanism-filter-options').replaceChildren(fragment);
   updateMechanismFilter();
-}
-
-function mechanismsOf(entry) {
-  const value = entry?.mechanism;
-  const names = Array.isArray(value) ? value : [value];
-  return names.filter(name => typeof name === 'string' && name.trim()).map(name => name.trim());
 }
 
 function updateMechanismFilter() {
@@ -102,249 +88,45 @@ function updateUaBadge(title, id, entry) {
   title.insertBefore(button, title.querySelector('.info-button'));
 }
 
-function render({ progressive = false } = {}) {
-  const color = $('colors').value, mode = $('mode').value, planning = $('planning').value, difficulty = $('difficulty').value, levelType = $('level-type').value;
-  const uaFilter = $('ua-filter').value;
-  const tagFilter = ['normal', 'hard', 'super hard'].includes(levelType) ? levelType : '';
-  $('configured').innerHTML = `${Object.values(levels).filter(entry => pathOf(entry)).length} <em>/ 1500</em>`;
-  const rows = [];
-  for (let i = 1; i <= 1500; i++) {
-    if (levelRange && (i < levelRange.start || i > levelRange.end)) continue;
-    const entry = editing ? draft[i-1] : (levels[i] || ''), path = pathOf(entry), m = meta(path);
-    if (!matchesUaFilter(entry, uaFilter)) continue;
-    const hasActualId = String(entry?.actualLevelId ?? '').trim() !== '';
-    if ((levelType === 'guide' && entry?.guide !== '是') ||
-        (levelType === 'pending' && (!path || hasActualId || entry?.compareReview?.status === 'revision')) ||
-        (levelType === 'configured' && (!path || hasActualId))) continue;
-    if (tagFilter && (!path || entry?.levelTag !== tagFilter)) continue;
-    if (levelSearch && i !== Number(levelSearch) && !String(entry?.actualLevelId ?? '').includes(levelSearch)) continue;
-    if ((color && m.color !== color) || (mode && m.mode !== mode) || (planning && (!path || (planning === 'done') !== hasLevelInfo(entry)))) continue;
-    if (difficulty && (!path || entry?.actualDifficulty !== difficulty)) continue;
-    if (selectedMechanisms.size && ![...selectedMechanisms].every(name => mechanismsOf(entry).includes(name))) continue;
-    rows.push({ i, entry, path, m });
-  }
-  renderCards($('grid'), rows, ({ i, entry, path, m }) => {
-    const card = document.createElement('article'); card.className = 'card'; card.dataset.levelId = i;
-    if (editing) {
-      card.classList.add('editing'); card.draggable = true;
-      card.ondragstart = e => { dragged = i-1; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', String(i-1)); card.classList.add('dragging'); };
-      card.ondragend = () => { dragged = null; card.classList.remove('dragging'); };
-      card.ondragover = e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; };
-      card.ondrop = e => { e.preventDefault(); if (dragged === null || dragged === i-1) return; const moved = draft.splice(dragged,1)[0]; draft.splice(i-1,0,moved); dragged=null; render(); };
-    }
-    const wrap = document.createElement('div'); wrap.className = 'image-wrap';
-    if (editing && path) { const del = document.createElement('button'); del.type='button'; del.className='delete-card'; del.textContent='删除'; del.onclick = () => { if (confirm(`确定删除第 ${i} 关的图片吗？点击“完成”后生效。`)) { draft[i-1]=''; render(); } }; wrap.append(del); }
-    if (path) {
-      const img = document.createElement('img'); img.alt = `第 ${i} 关图片`; img.loading = 'lazy'; img.src = '/levels/api/image?path=' + encodeURIComponent(path);
-      img.onerror = () => { img.remove(); const error = document.createElement('div'); error.className = 'error'; error.textContent = '图片无法读取，请检查路径'; wrap.append(error); };
-      if (!editing) {
-        img.setAttribute('role', 'button');
-        img.tabIndex = 0;
-        img.setAttribute('aria-label', `放大查看第 ${i} 关图片`);
-        img.onclick = () => openImagePreview(img, m);
-        img.onkeydown = event => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault();
-            openImagePreview(img, m);
-          }
-        };
-      }
-      wrap.prepend(img);
-    } else { const placeholder = document.createElement('div'); placeholder.className = 'placeholder'; placeholder.innerHTML = '<b>＋</b>暂未配置图片'; wrap.prepend(placeholder); if (!editing) { wrap.classList.add('empty-entry'); wrap.setAttribute('role','button'); wrap.setAttribute('tabindex','0'); wrap.setAttribute('aria-label',`为第 ${i} 关录入图片`); wrap.onclick=()=>openEditor(i); wrap.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openEditor(i);}}; } }
-    const body = document.createElement('div'); body.className = 'card-body';
-    const title = document.createElement('div'); title.className = 'card-title'; const label = document.createElement('div'); label.textContent = `第 ${i} 关${path && !hasLevelInfo(entry) ? '（未制作）' : ''}`; if (path) label.classList.add(hasLevelInfo(entry) ? 'level-filled' : 'level-unfilled'); if (path && !editing) { label.classList.add('level-link'); label.setAttribute('role','button'); label.tabIndex=0; label.setAttribute('aria-label', `录入第 ${i} 关信息`); label.ondblclick = () => openDetails(i,levels[i] ?? entry); label.onkeydown = e => { if (e.key==='Enter' || e.key===' ') {e.preventDefault(); openDetails(i,levels[i] ?? entry);} }; } if (path) { const info = document.createElement('button'); info.type='button'; info.className='info-button'; info.textContent='ⓘ'; info.setAttribute('aria-label', `查看第 ${i} 关信息`); info.onclick = e => { e.stopPropagation(); openInfo(i, editing ? entry : (levels[i] ?? entry)); }; title.append(info); updateUaBadge(title, i, entry); } const details = document.createElement('div'); details.className='card-details'; if(path){ const cells=document.createElement('span');cells.textContent=m.cells ? `${m.cells} 格` : '格数未知';details.append(cells); const difficulty=typeof entry==='object' && entry ? entry.actualDifficulty : ''; const difficultyNames={'无卡点':'easy','微难':'mild','困难':'hard','超级难':'super','变态难':'extreme'}; if(difficulty){const badge=document.createElement('span');badge.className='difficulty-badge difficulty-'+(difficultyNames[difficulty] || 'unknown');badge.textContent=difficulty;details.append(badge);} const color=document.createElement('span');color.textContent=m.color ? `${m.color} 色` : '颜色未知';details.append(color); } title.prepend(label); body.append(title, details);
-    if (path && entry?.guide === '是') {
-      const guide = document.createElement('span');
-      guide.className = 'guide-badge';
-      guide.textContent = '引导关';
-      details.prepend(guide);
-    }
-    if (path && entry?.compareReview?.status === 'revision') {
-      const status = document.createElement('div');
-      status.className = 'level-image-status';
-      status.textContent = '图片待修改';
-      body.append(status);
-    }
-    if (path) { const feedback=document.createElement('button'); feedback.type='button'; feedback.className='feedback-button'; const pending=typeof entry==='object' && entry && Array.isArray(entry.feedback) && entry.feedback.some(item=>!item.review || !['已修改','不修改'].includes(item.review.status)); feedback.textContent='关卡反馈'; if(pending) {const dot=document.createElement('span');dot.className='feedback-dot';dot.setAttribute('aria-label','有待确认反馈');feedback.append(dot);} feedback.disabled=editing; feedback.onclick=()=>openFeedback(i,levels[i] ?? entry); body.append(feedback); } else if (!editing) { if(entry && typeof entry === 'object' && entry.imageNote) { const noteText=document.createElement('div'); noteText.className='image-note-preview'; noteText.textContent=entry.imageNote; body.append(noteText); } const note=document.createElement('button');note.type='button';note.className='feedback-button image-note-button';note.textContent='图片备注';note.onclick=()=>openImageNote(i,entry);body.append(note); }
-    card.append(wrap,body);
-    return card;
-  }, progressive);
-  $('count').textContent = `策划已完成：${Object.values(levels).filter(entry => pathOf(entry) && hasLevelInfo(entry)).length} 关`; $('empty').hidden = rows.length !== 0;
-}
-let previewGrid = null, previewRegion = null, previewPress = null;
-
-function readPreviewGrid(image, dimensions) {
-  const columns = Number(dimensions.width), rows = Number(dimensions.height);
-  if (!Number.isSafeInteger(columns) || !Number.isSafeInteger(rows) || columns < 1 || rows < 1 ||
-      columns * rows > 1000000 || columns > image.naturalWidth || rows > image.naturalHeight) return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
-  const context = canvas.getContext('2d', { willReadFrequently: true });
-  context.drawImage(image, 0, 0);
-  const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-  // Exported PNGs scale the logical grid to fit and center it in transparent padding.
-  const cellSize = Math.min(canvas.width / columns, canvas.height / rows);
-  const offsetX = (canvas.width - columns * cellSize) / 2;
-  const offsetY = (canvas.height - rows * cellSize) / 2;
-  const colors = new Uint32Array(columns * rows);
-  let active = 0;
-  for (let row = 0; row < rows; row++) {
-    for (let column = 0; column < columns; column++) {
-      const x = Math.floor(offsetX + (column + 0.5) * cellSize);
-      const y = Math.floor(offsetY + (row + 0.5) * cellSize);
-      const index = (y * canvas.width + x) * 4;
-      if (!data[index + 3]) continue;
-      colors[row * columns + column] = (data[index] | data[index + 1] << 8 |
-        data[index + 2] << 16 | data[index + 3] << 24) >>> 0;
-      active++;
-    }
-  }
-  if (dimensions.cells && active !== Number(dimensions.cells)) return null;
-  return { columns, rows, colors, cellSize, offsetX, offsetY, width: canvas.width, height: canvas.height };
-}
-
-function connectedPreviewPixels(grid, column, row) {
-  const { columns, rows, colors } = grid;
-  if (column < 0 || column >= columns || row < 0 || row >= rows) return null;
-  const start = row * columns + column;
-  const color = colors[start];
-  if (!color) return null;
-  const cells = [start], selected = new Uint8Array(colors.length);
-  selected[start] = 1;
-  for (let head = 0; head < cells.length; head++) {
-    const index = cells[head], x = index % columns, y = Math.floor(index / columns);
-    const neighbors = [x > 0 ? index - 1 : -1, x + 1 < columns ? index + 1 : -1,
-      y > 0 ? index - columns : -1, y + 1 < rows ? index + columns : -1];
-    for (const neighbor of neighbors) {
-      if (neighbor >= 0 && !selected[neighbor] && colors[neighbor] === color) {
-        selected[neighbor] = 1;
-        cells.push(neighbor);
-      }
-    }
-  }
-  return { cells, selected, column, row };
-}
-
-function positionPreviewCount(x, y, cellHeight = 0) {
-  const bubble = $('pixel-count'), image = $('image-preview');
-  const width = image.clientWidth, height = image.clientHeight;
-  const left = Math.max(8, Math.min(width - bubble.offsetWidth - 8, x - bubble.offsetWidth / 2));
-  const below = y < bubble.offsetHeight + 16;
-  const top = below ? y + cellHeight + 10 : y - bubble.offsetHeight - 10;
-  bubble.classList.toggle('below', below);
-  bubble.style.left = `${left}px`;
-  bubble.style.top = `${Math.max(8, Math.min(height - bubble.offsetHeight - 8, top))}px`;
-  bubble.style.setProperty('--arrow-x', `${Math.max(8, Math.min(bubble.offsetWidth - 8, x - left))}px`);
-}
-
-function drawPreviewRegion() {
-  const image = $('image-preview'), canvas = $('pixel-selection'), bubble = $('pixel-count');
-  const width = image.clientWidth, height = image.clientHeight;
-  const ratio = window.devicePixelRatio || 1;
-  canvas.width = Math.round(width * ratio);
-  canvas.height = Math.round(height * ratio);
-  bubble.hidden = true;
-  if (!previewGrid || !previewRegion) return;
-  const { columns, rows, offsetX, offsetY, cellSize } = previewGrid;
-  const { selected, cells, column, row } = previewRegion;
-  const scaleX = width / previewGrid.width, scaleY = height / previewGrid.height;
-  const context = canvas.getContext('2d');
-  context.scale(ratio, ratio);
-  context.beginPath();
-  for (const index of cells) {
-    const x = index % columns, y = Math.floor(index / columns);
-    const left = (offsetX + x * cellSize) * scaleX, top = (offsetY + y * cellSize) * scaleY;
-    const right = left + cellSize * scaleX, bottom = top + cellSize * scaleY;
-    if (y === 0 || !selected[index - columns]) { context.moveTo(left, top); context.lineTo(right, top); }
-    if (x === columns - 1 || !selected[index + 1]) { context.moveTo(right, top); context.lineTo(right, bottom); }
-    if (y === rows - 1 || !selected[index + columns]) { context.moveTo(right, bottom); context.lineTo(left, bottom); }
-    if (x === 0 || !selected[index - 1]) { context.moveTo(left, bottom); context.lineTo(left, top); }
-  }
-  context.strokeStyle = '#171a22';
-  context.lineWidth = 5;
-  context.stroke();
-  context.strokeStyle = '#ff4949';
-  context.lineWidth = 2.5;
-  context.stroke();
-  bubble.textContent = String(cells.length);
-  bubble.setAttribute('aria-label', `已选中 ${cells.length} 个同色色块`);
-  bubble.hidden = false;
-  positionPreviewCount((offsetX + (column + 0.5) * cellSize) * scaleX,
-    (offsetY + row * cellSize) * scaleY, cellSize * scaleY);
-}
-
-function selectPreviewRegion(clientX, clientY) {
-  const image = $('image-preview'), rect = image.getBoundingClientRect();
-  if (!previewGrid) {
-    const bubble = $('pixel-count');
-    bubble.textContent = '无法识别关卡格子尺寸';
-    bubble.setAttribute('aria-label', bubble.textContent);
-    bubble.hidden = false;
-    positionPreviewCount(clientX - rect.left, clientY - rect.top);
-    return;
-  }
-  const { offsetX, offsetY, cellSize, width, height } = previewGrid;
-  const column = Math.floor(((clientX - rect.left) * width / rect.width - offsetX) / cellSize);
-  const row = Math.floor(((clientY - rect.top) * height / rect.height - offsetY) / cellSize);
-  previewRegion = connectedPreviewPixels(previewGrid, column, row);
-  drawPreviewRegion();
-}
-
-function cancelPreviewPress() {
-  clearTimeout(previewPress?.timer);
-  previewPress = null;
-}
-
-function openImagePreview(thumbnail, dimensions) {
-  if (!thumbnail.complete || !thumbnail.naturalWidth) return;
-  const dialog = $('image-preview-dialog');
-  const image = $('image-preview');
-  const style = getComputedStyle(thumbnail);
-  const width = thumbnail.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-  const height = thumbnail.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
-  const scale = Math.min(width / thumbnail.naturalWidth, height / thumbnail.naturalHeight);
-  dialog.style.setProperty('--preview-width', `${thumbnail.naturalWidth * scale * 3}px`);
-  dialog.style.setProperty('--preview-ratio', thumbnail.naturalWidth / thumbnail.naturalHeight);
-  dialog.setAttribute('aria-label', `${thumbnail.alt}放大预览，长按色块查看数量，点击图片外关闭`);
-  image.alt = thumbnail.alt;
-  image.src = thumbnail.src;
-  previewRegion = null;
-  try { previewGrid = readPreviewGrid(thumbnail, dimensions); }
-  catch { previewGrid = null; }
-  dialog.showModal();
-  drawPreviewRegion();
-}
-$('image-preview').onpointerdown = event => {
-  cancelPreviewPress();
-  if (!event.isPrimary || event.button !== 0) return;
-  event.currentTarget.setPointerCapture(event.pointerId);
-  const { clientX, clientY, pointerId } = event;
-  previewPress = { clientX, clientY, pointerId, timer: setTimeout(() => {
-    previewPress = null;
-    selectPreviewRegion(clientX, clientY);
-  }, 500) };
+const cardActions = {
+  get editing() { return editing; },
+  currentEntry: (id, fallback) => levels[id] ?? fallback,
+  startDrag: index => { dragged = index; },
+  endDrag: () => { dragged = null; },
+  moveTo: index => {
+    if (dragged === null || dragged === index) return;
+    const moved = draft.splice(dragged, 1)[0];
+    draft.splice(index, 0, moved);
+    dragged = null;
+    render();
+  },
+  remove: id => {
+    if (!confirm(`确定删除第 ${id} 关的图片吗？点击“完成”后生效。`)) return;
+    draft[id - 1] = '';
+    render();
+  },
+  openPreview: (image, dimensions) => openImagePreview(image, dimensions),
+  openEditor, openDetails, openInfo, openFeedback, openImageNote, updateUaBadge,
 };
-$('image-preview').onpointermove = event => {
-  if (previewPress && (event.pointerId !== previewPress.pointerId ||
-      Math.hypot(event.clientX - previewPress.clientX, event.clientY - previewPress.clientY) > 8)) cancelPreviewPress();
-};
-$('image-preview').onpointerup = $('image-preview').onpointercancel =
-  $('image-preview').onlostpointercapture = cancelPreviewPress;
-$('image-preview').oncontextmenu = event => event.preventDefault();
-new ResizeObserver(() => {
-  if ($('image-preview-dialog').open) drawPreviewRegion();
-}).observe($('image-preview'));
-$('image-preview-dialog').onclick = event => {
-  if (event.target === $('image-preview-dialog')) $('image-preview-dialog').close();
-};
-$('image-preview-dialog').onclose = () => {
-  cancelPreviewPress();
-  previewGrid = null;
-  previewRegion = null;
-  drawPreviewRegion();
-  $('image-preview').removeAttribute('src');
-};
+
+let renderedOnce = false;
+function render({ progressive = true } = {}) {
+  const summary = summarizeLevels(levels);
+  $('configured').innerHTML = `${summary.configured} <em>/ 1500</em>`;
+  const rows = selectLevelRows(levels, {
+    editing, draft, range: levelRange, search: levelSearch, selectedMechanisms,
+    color: $('colors').value, mode: $('mode').value, planning: $('planning').value,
+    difficulty: $('difficulty').value, levelType: $('level-type').value, uaFilter: $('ua-filter').value,
+  });
+  const initial = !renderedOnce;
+  renderedOnce = true;
+  renderCards($('grid'), rows, row => createLevelCard(row, cardActions), { progressive: !editing && progressive, preserveScroll: !initial, initial });
+  $('count').textContent = `策划已完成：${summary.planned} 关`; $('empty').hidden = rows.length !== 0;
+}
+const openImagePreview = createImagePreview({
+  dialog: $('image-preview-dialog'), image: $('image-preview'),
+  selection: $('pixel-selection'), count: $('pixel-count'),
+});
 let infoId = null, infoEntry = null;
 const uaStates = new Map();
 let uaCancelRequest = null;
@@ -534,26 +316,6 @@ function updatePictureDescription() {
 }
 document.querySelectorAll('input[name="picture"]').forEach(input=>input.addEventListener('change',updatePictureDescription));
 document.querySelectorAll('input[name=\"guide\"]').forEach(input=>input.addEventListener('change',updateGuideNote));
-function normalizedActualId(value) {
-  return String(value ?? '').trim().replace(/^0+(?=\d)/, '');
-}
-function actualIdConflict(data, id, value) {
-  const normalized = normalizedActualId(value);
-  const used = new Set(), conflicts = [];
-  for (const [key, entry] of Object.entries(data)) {
-    if (String(key) === String(id)) continue;
-    const actualId = String(entry?.actualLevelId ?? '').trim();
-    if (!/^\d+$/.test(actualId)) continue;
-    const number = normalizedActualId(actualId);
-    used.add(number);
-    if (number === normalized) conflicts.push(key);
-  }
-  let available = 1;
-  while (used.has(String(available))) available++;
-  conflicts.sort((a, b) => Number(a) - Number(b));
-  return { conflicts, available: String(available) };
-}
-
 function finishActualIdPrompt(accepted) {
   const resolve = actualIdResolve;
   actualIdResolve = null;
@@ -839,15 +601,41 @@ $('reset').onclick = () => { $('colors').value=''; $('mode').value=''; $('planni
 fetch('/levels/api/levels').then(r=>{if(!r.ok)throw Error();return r.json();}).then(data=>{levels=data;updateOptions();render({ progressive: true })}).catch(()=>{render({ progressive: true }); alert('无法读取关卡数据，请刷新页面或重新登录。')});
 
 let historyRecords=[];
+let historyRequest = 0, historyController = null;
 const historyNames={'ua-production':'修改 UA素材制作状态','single-entry':'单条录入或覆盖','csv-import':'CSV 批量导入','edit-info':'修改关卡信息','level-feedback':'提交关卡反馈','compare-review':'1v1关卡确认','planner-review':'策划确认','image-note':'修改图片备注','reorder-delete':'排序或删除','save':'保存关卡'};
 $('history-open').onclick=async()=>{
+  const request = ++historyRequest;
+  historyController?.abort();
+  const controller = new AbortController();
+  historyController = controller;
   $('history-list').textContent='正在加载…'; $('history-dialog').showModal();
-  try {const response=await fetch('/levels/api/history',{cache:'no-store'});if(!response.ok) throw Error();historyRecords=await response.json();$('history-count').textContent=`${historyRecords.length} 条记录`; $('history-list').replaceChildren();
+  try {
+    const response = await fetch('/levels/api/history', { cache: 'no-store', signal: controller.signal });
+    if (!response.ok) throw Error();
+    const records = await response.json();
+    if (controller.signal.aborted || request !== historyRequest || !$('history-dialog').open) return;
+    historyRecords = records;
+    $('history-count').textContent=`${historyRecords.length} 条记录`; $('history-list').replaceChildren();
     if(!historyRecords.length){$('history-list').textContent='暂无记录';return;}
-    historyRecords.forEach(record=>{const item=document.createElement('details');item.className='history-item';const summary=document.createElement('summary');summary.textContent=`${record.time} · IP ${record.ip} · ${historyNames[record.action]||record.action} · ${record.changes.length} 个位置`;const pre=document.createElement('pre');pre.textContent=JSON.stringify(record,null,2);item.append(summary,pre);$('history-list').append(item);});
-  }catch{$('history-list').textContent='无法加载历史记录，请确认服务已更新并重新启动。';}
+    renderHistory($('history-list'), historyRecords, historyNames);
+  } catch {
+    if (controller.signal.aborted || request !== historyRequest || !$('history-dialog').open) return;
+    $('history-list').textContent='无法加载历史记录，请确认服务已更新并重新启动。';
+  } finally {
+    if (historyController === controller) historyController = null;
+  }
 };
-$('history-close').onclick=()=>$('history-dialog').close();
+function cancelHistoryRead() {
+  historyRequest++;
+  historyController?.abort();
+  historyController = null;
+}
+$('history-close').onclick=()=>{
+  cancelHistoryRead();
+  $('history-dialog').close();
+};
+$('history-dialog').onclose = cancelHistoryRead;
+$('history-dialog').oncancel = cancelHistoryRead;
 $('history-copy').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify(historyRecords,null,2));$('toast').textContent='历史记录已复制';$('toast').style.display='block';setTimeout(()=>$('toast').style.display='none',2500);}catch{alert('复制失败，请展开记录后手动复制。');}};
 
 let inversionCheckRequest = 0, inversionController = null, inversionClickAnywhere = false;
