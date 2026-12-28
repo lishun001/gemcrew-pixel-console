@@ -62,4 +62,3 @@ export function consoleNavigation(current) {
   </header>
   <script type="module" src="/storage-usage.js"></script>`;
 }
-
