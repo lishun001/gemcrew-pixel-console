@@ -12,6 +12,7 @@ let competitorSelectionVersion = 0;
 let productionTarget = null, productionBusy = false;
 let detailsRequestId = null, detailsRevision = null, detailsBusy = false;
 let deleteTarget = null, deleteBusy = false;
+let batchRevision = null, batchBusy = false;
 
 function setRequestRecords(items, revision) {
   artRequests = items;
@@ -109,7 +110,8 @@ function updateManualDetails(card, request, inactive = false) {
     request.origin?.type === 'inversion' ? request.origin.levelId : null;
   const heading = card.querySelector('.compare-heading');
   const title = heading.querySelector('span');
-  title.textContent = levelId || request.importSource === 'competitor-compare' ? '美术需求' : '关卡未关联';
+  title.textContent = request.batchId ? `本批第 ${request.batchIndex} 关` :
+    levelId || request.importSource === 'competitor-compare' ? '美术需求' : '关卡未关联';
   title.className = 'art-request-edit-title';
   title.setAttribute('role', 'button');
   title.tabIndex = 0;
@@ -127,6 +129,13 @@ function updateManualDetails(card, request, inactive = false) {
     linkedLevel.className = 'art-request-linked-level';
     linkedLevel.textContent = `第 ${levelId} 关`;
     heading.append(linkedLevel);
+  }
+  card.querySelector('.art-request-batch-theme')?.remove();
+  if (request.batchTheme) {
+    const theme = document.createElement('p');
+    theme.className = 'art-request-batch-theme';
+    theme.textContent = request.batchTheme;
+    card.insertBefore(theme, card.querySelector('.compare-columns'));
   }
   for (const child of [...card.children]) {
     if (child.matches('.art-request-data-warning, .art-request-modification-note')) child.remove();
@@ -196,7 +205,7 @@ function makeManualRequest(request, inactive = false) {
   const source = request.image;
   const columns = document.createElement('div');
   columns.className = 'compare-columns';
-  columns.append(makeSide('美术参考图', source.type === 'nas' ? source.path : '', null, source),
+  columns.append(makeSide('美术参考图', source?.type === 'nas' ? source.path : '', null, source),
     makeProductionSide({ requestId: request.id }, request.production?.imagePath || '', levelId));
   card.insertBefore(columns, card.querySelector('.art-request-description'));
   updateManualDetails(card, request, inactive);
@@ -445,6 +454,126 @@ function applyStatusFilter() {
 }
 
 $('art-status-filter').onchange = applyStatusFilter;
+
+function updateBatchEntries() {
+  const number = $('art-batch-count').valueAsNumber;
+  const count = Number.isInteger(number) && number >= 1 && number <= 12 ? number : 0;
+  const container = $('art-batch-entries');
+  for (let index = container.children.length + 1; index <= count; index++) {
+    const entry = document.createElement('fieldset');
+    entry.className = 'art-batch-entry';
+    const legend = document.createElement('legend');
+    legend.textContent = `第 ${index} 关`;
+    const descriptionLabel = document.createElement('label');
+    descriptionLabel.htmlFor = `art-batch-description-${index}`;
+    descriptionLabel.textContent = '主题描述（选填）';
+    const description = document.createElement('textarea');
+    description.id = descriptionLabel.htmlFor;
+    description.maxLength = 2000;
+    description.placeholder = '请输入本关的主题描述';
+    const pathLabel = document.createElement('label');
+    pathLabel.htmlFor = `art-batch-path-${index}`;
+    pathLabel.textContent = '参考图 NAS 路径（选填）';
+    const path = document.createElement('input');
+    path.id = pathLabel.htmlFor;
+    path.className = 'info-input';
+    path.type = 'text';
+    path.maxLength = 4000;
+    path.autocomplete = 'off';
+    path.placeholder = '/Volumes/ArtPuzzle/GemCrew/pixel/图片.png';
+    entry.append(legend, descriptionLabel, description, pathLabel, path);
+    container.append(entry);
+  }
+  for (const [index, entry] of [...container.children].entries()) {
+    entry.hidden = index >= count;
+    entry.disabled = batchBusy || entry.hidden;
+  }
+}
+
+function setBatchBusy(busy) {
+  batchBusy = busy;
+  $('art-batch-add').disabled = busy;
+  for (const control of $('art-batch-form').elements) control.disabled = busy;
+  updateBatchEntries();
+}
+
+async function refreshBatchRevision() {
+  const response = await fetch('/levels/api/art-requests', { cache: 'no-store' });
+  if (!response.ok) throw new Error('无法读取美术需求，请检查服务连接或重新登录。');
+  const revision = response.headers.get('ETag');
+  if (!revision) throw new Error('无法读取需求版本，请刷新页面后重试。');
+  updateRequests(await response.json(), revision);
+  batchRevision = revision;
+}
+
+$('art-batch-add').onclick = async () => {
+  if (batchBusy) return;
+  $('art-batch-form').reset();
+  $('art-batch-entries').replaceChildren();
+  $('art-batch-message').textContent = '';
+  $('art-batch-refresh').hidden = true;
+  batchRevision = null;
+  setBatchBusy(true);
+  try {
+    await refreshBatchRevision();
+    $('art-request-error').hidden = true;
+    $('art-batch-dialog').showModal();
+  } catch (error) {
+    $('art-request-error').textContent = error.message || '无法打开批量新增窗口。';
+    $('art-request-error').hidden = false;
+  } finally {
+    setBatchBusy(false);
+    if ($('art-batch-dialog').open) $('art-batch-count').focus();
+  }
+};
+$('art-batch-count').oninput = updateBatchEntries;
+$('art-batch-close').onclick = $('art-batch-cancel').onclick = () => {
+  if (!batchBusy) $('art-batch-dialog').close();
+};
+$('art-batch-dialog').oncancel = event => { if (batchBusy) event.preventDefault(); };
+$('art-batch-refresh').onclick = async () => {
+  if (batchBusy) return;
+  setBatchBusy(true);
+  $('art-batch-message').textContent = '正在刷新需求版本…';
+  try {
+    await refreshBatchRevision();
+    $('art-batch-refresh').hidden = true;
+    $('art-batch-message').textContent = '需求版本已刷新，填写内容已保留。请确认后再次点击批量新增。';
+  } catch (error) {
+    $('art-batch-message').textContent = error.message || '无法刷新需求版本，请重试。';
+  } finally {
+    setBatchBusy(false);
+  }
+};
+$('art-batch-form').onsubmit = async event => {
+  event.preventDefault();
+  if (batchBusy || !$('art-batch-form').reportValidity()) return;
+  const count = $('art-batch-count').valueAsNumber;
+  const entries = [...$('art-batch-entries').children].slice(0, count).map(entry => ({
+    description: entry.querySelector('textarea').value.trim(),
+    imagePath: entry.querySelector('input').value.trim(),
+  }));
+  const body = { count, theme: $('art-batch-theme').value.trim(), note: $('art-batch-note').value.trim(), entries };
+  setBatchBusy(true);
+  $('art-batch-message').textContent = '正在批量新增美术需求…';
+  try {
+    const response = await fetch('/levels/api/art-requests/batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'If-Match': batchRevision || '' },
+      body: JSON.stringify(body),
+    });
+    const items = await response.json();
+    if (response.status === 409) $('art-batch-refresh').hidden = false;
+    if (!response.ok) throw new Error(items.error || '批量新增失败，请重试。');
+    updateRequests(items, response.headers.get('ETag'));
+    $('art-batch-dialog').close();
+    $('art-request-error').hidden = true;
+  } catch (error) {
+    $('art-batch-message').textContent = error.message || '批量新增失败，请重试。';
+  } finally {
+    setBatchBusy(false);
+  }
+};
 
 $('art-delete-close').onclick = $('art-delete-cancel').onclick = () => {
   if (!deleteBusy) $('art-delete-dialog').close();

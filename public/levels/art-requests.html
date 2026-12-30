@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>GemCrew · 美术需求</title>
   <link rel="stylesheet" href="/console.css?v=structure1">
-  <link rel="stylesheet" href="style.css?v=art-delete1">
-  <script type="module" src="art-requests.js?v=structure1"></script>
+  <link rel="stylesheet" href="style.css?v=art-batch1">
+  <script type="module" src="art-requests.js?v=art-batch1"></script>
 </head>
 <body class="level-page">
   <!-- console-nav -->
@@ -15,16 +15,19 @@
       <h1 class="page-title">美术需求</h1>
     </div>
     <section class="gallery">
-      <div class="gallery-head">
+      <div class="gallery-head art-request-heading">
         <h2>美术需求 <span class="gallery-count" id="art-request-count">正在读取</span></h2>
-        <div class="art-status-filter">
-          <label for="art-status-filter">需求状态</label>
-          <select id="art-status-filter">
-            <option value="">全部状态</option>
-            <option value="confirmed">已完成</option>
-            <option value="revision">待修改</option>
-            <option value="working">制作中</option>
-          </select>
+        <div class="art-request-tools">
+          <button type="button" id="art-batch-add" class="secondary">批量新增美需</button>
+          <div class="art-status-filter">
+            <label for="art-status-filter">需求状态</label>
+            <select id="art-status-filter">
+              <option value="">全部状态</option>
+              <option value="confirmed">已完成</option>
+              <option value="revision">待修改</option>
+              <option value="working">制作中</option>
+            </select>
+          </div>
         </div>
       </div>
       <p class="form-help">左侧为美术参考图，右侧为美术制作图。点击右侧图片区域提交制作图；点击卡片顶部的状态图标查看和编辑需求反馈。</p>
@@ -33,6 +36,31 @@
       <div id="art-request-grid" class="grid compare-grid compare-show-details"></div>
     </section>
   </main>
+  <dialog id="art-batch-dialog" aria-labelledby="art-batch-title">
+    <form id="art-batch-form" autocomplete="off">
+      <div class="modal-head">
+        <h2 id="art-batch-title">批量新增美需</h2>
+        <button type="button" id="art-batch-close" class="close" aria-label="关闭">×</button>
+      </div>
+      <label for="art-batch-count">新增关卡数量</label>
+      <input id="art-batch-count" class="info-input" type="number" min="1" max="12" step="1" value="1" required aria-describedby="art-batch-count-help">
+      <p id="art-batch-count-help" class="form-help">必填，最多 12 张。下方按本批次顺序编号，新增后可编辑实际关联关卡。</p>
+      <label for="art-batch-theme">统一大主题 <span class="optional">选填</span></label>
+      <input id="art-batch-theme" class="info-input" type="text" maxlength="200" placeholder="例如十二生肖">
+      <div id="art-batch-entries"></div>
+      <label for="art-batch-note">美术需求备注 <span class="optional">选填，整批通用</span></label>
+      <textarea id="art-batch-note" maxlength="2000" placeholder="填写后显示在本批次每条需求底部的黄色文字中"></textarea>
+      <p id="art-batch-message" class="form-help" role="status" aria-live="polite"></p>
+      <div class="modal-bottom">
+        <span></span>
+        <div>
+          <button type="button" id="art-batch-refresh" class="secondary" hidden>刷新需求版本</button>
+          <button type="button" id="art-batch-cancel" class="secondary">取消</button>
+          <button type="submit" class="primary">批量新增</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
   <dialog id="art-request-dialog" aria-labelledby="art-request-dialog-title">
     <form id="art-request-form">
       <div class="modal-head">

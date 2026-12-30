@@ -68,6 +68,34 @@ export function createLevelConsole({
     return next;
   }
 
+  async function saveArtRequestBatch(request, input) {
+    const previous = await readArtRequests();
+    if (request.headers['if-match'] !== '"' + hash(JSON.stringify(previous)) + '"') {
+      throw httpError(409, '美术需求已在其他页面更新，请刷新后重试。');
+    }
+    const batchId = randomBytes(12).toString('hex');
+    const createdAt = new Date().toISOString();
+    const additions = [];
+    for (const [index, entry] of input.entries.entries()) {
+      const imagePath = entry.imagePath?.trim() || '';
+      additions.push({
+        id: randomBytes(12).toString('hex'),
+        image: imagePath ? { type: 'nas', path: await resolveArtRequestImage(imagePath) } : null,
+        description: entry.description?.trim() || '',
+        modificationNote: input.note?.trim() || '',
+        batchId,
+        batchIndex: index + 1,
+        batchTheme: input.theme?.trim() || '',
+        createdAt,
+      });
+    }
+    assertActionActive(request);
+    await backup('before-art-request-batch');
+    const next = [...previous, ...additions];
+    await writeAtomic(artRequestsFile, JSON.stringify(next, null, 2) + '\n', () => assertActionActive(request));
+    return next;
+  }
+
   async function saveArtProduction(request, input) {
     const items = await readArtRequests();
     if (request.headers['if-match'] !== '"' + hash(JSON.stringify(items)) + '"') {
@@ -271,6 +299,27 @@ export function createLevelConsole({
         throw httpError(400, '请填写有效的美术需求图片和描述。');
       }
       const items = await useData(() => saveArtRequest(request, input));
+      response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');
+      return sendJson(response, 201, items);
+    }
+
+    if (route === '/levels/api/art-requests/batch' && method === 'POST') {
+      let input;
+      try { input = JSON.parse(await readBody(request, 512 * 1024)); }
+      catch (error) { if (error.status) throw error; throw httpError(400, '批量美术需求参数无效。'); }
+      if (!input || typeof input !== 'object' || Array.isArray(input) ||
+          !Number.isInteger(input.count) || input.count < 1 || input.count > 12 ||
+          !Array.isArray(input.entries) || input.entries.length !== input.count) {
+        throw httpError(400, '新增关卡数量请填写 1～12 的整数，并填写对应数量的需求。');
+      }
+      if ((input.theme !== undefined && (typeof input.theme !== 'string' || Array.from(input.theme).length > 200)) ||
+          (input.note !== undefined && (typeof input.note !== 'string' || Array.from(input.note).length > 2000)) ||
+          input.entries.some(entry => !entry || typeof entry !== 'object' || Array.isArray(entry) ||
+            (entry.description !== undefined && (typeof entry.description !== 'string' || Array.from(entry.description).length > 2000)) ||
+            (entry.imagePath !== undefined && (typeof entry.imagePath !== 'string' || entry.imagePath.length > 4000)))) {
+        throw httpError(400, '大主题最多 200 字，关卡描述和美术需求备注最多 2000 字，参考图路径最多 4000 字符。');
+      }
+      const items = await useData(() => saveArtRequestBatch(request, input));
       response.setHeader('ETag', '"' + hash(JSON.stringify(items)) + '"');
       return sendJson(response, 201, items);
     }
