@@ -62,6 +62,30 @@ sudo env LAN_HOST=192.168.3.151 bash deploy-linux.sh
 
 同网段或路由可达的电脑可打开 [内网素材库](http://192.168.3.151:14173/)。能连通该端口的客户端可预览图片并修改共享使用标记。
 
+## 美术需求参考图上传存储
+
+单条新增美需和批量新增每一项均可选择本地图片作为左侧参考图。支持 PNG、JPEG、WebP 和 GIF，每张最大 10 MiB。选择的图片先暂存在 `LEVEL_DATA_DIR/art-reference-pending/`，提交需求后保存到专用 NAS 目录。后续上传时会清理超过 24 小时的临时文件。需求中保存上传图片的引用，参考图通过网站登录保护的接口读取。
+
+先在 NAS 中创建 `ArtPuzzle/GemCrew/美术需求参考图`，并赋予服务使用的 NAS 账号该目录的读写权限。已有 `/etc/gemcrew/artpuzzle.credentials` 可用于连接，配置脚本只使用文件路径。凭据文件由 root 持有，权限设为 `0600` 或 `0400`。
+
+已有 Linux 服务在首次启用上传时执行一次以下命令。
+
+```bash
+sudo bash scripts/setup-art-reference-storage.sh
+```
+
+脚本将 `//192.168.1.5/ArtPuzzle` 的 `GemCrew/美术需求参考图` 子目录独立挂载到 `/var/lib/gemcrew-art-references`，检查实际挂载来源与应用用户的写入权限，然后为服务添加 `ART_REFERENCE_DIR` 环境变量并重启。该挂载有单独的 systemd 单元，原素材目录继续使用已有只读挂载。服务通过 `RequiresMountsFor` 和 `BindsTo` 依赖参考图挂载，挂载单元停止时服务也会停止。NAS 连接失败时需恢复连接后启动服务。
+
+首次完整部署也可使用以下命令启用相同配置。
+
+```bash
+sudo env SETUP_ART_REFERENCE_UPLOAD=1 bash deploy-linux.sh
+```
+
+后续普通发布会保留服务的参考图存储配置。团队发布技能只更新代码并重启服务，首次启用时仍需执行上述存储配置命令。使用其他共享或凭据文件时，可向配置脚本传入 `NAS_SHARE` 和 `NAS_CREDENTIALS_FILE`。`APP_USER` 默认从现有服务读取。
+
+手动运行服务时，`ART_REFERENCE_DIR` 可指定已挂载且可写的专用参考图目录。Linux 服务在读写前会校验该目录所属的 CIFS/SMB3 挂载，挂载缺失或只读时会显示错误。未指定时使用 `NAS_MOUNT_POINT/GemCrew/美术需求参考图`。参考图文件在 NAS 保存，关卡与需求记录备份继续保存在 `level-data/数据备份/`。恢复需求记录时应同时保留 NAS 上对应参考图文件，NAS 目录使用团队现有备份方式。
+
 ## 手动配置系统挂载
 
 1. 安装发行版提供的 `cifs-utils`，然后创建挂载目录和凭据文件。

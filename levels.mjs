@@ -8,16 +8,19 @@ import { checkGuideInversions } from './public/levels/guide-inversions.js';
 import { createLevelStore, hash, readOptional, writeAtomic } from './level-store.mjs';
 import { createLevelImages, imageName, legacyImageRoot } from './level-images.mjs';
 import { createLevelCompetitors, competitorProject, competitorReview, setCompetitorReview } from './level-competitors.mjs';
+import { createArtReferenceFiles } from './art-reference-files.mjs';
 
 // Kept as a public re-export for server and maintenance callers.
 export { levelRecordPaths } from './level-store.mjs';
 
 export function createLevelConsole({
   dataDirectory, nasMountPoint, nasIsMounted, isWithin, sendJson,
+  artReferenceDirectory = path.join(nasMountPoint, 'GemCrew', '美术需求参考图'),
 }) {
   const { levelsFile, historyFile, artRequestsFile, useData, saveLevels, backup } = createLevelStore(dataDirectory);
   const { imageRoot, serveImage, findLibraryImage, resolveArtRequestImage } = createLevelImages({ nasMountPoint, isWithin });
   const { getCompetitorCatalog, competitorSource, serveCompetitorData } = createLevelCompetitors({ nasMountPoint, sendJson });
+  const artReferenceFiles = createArtReferenceFiles({ dataDirectory, artReferenceDirectory });
 
   async function readArtRequests() {
     const source = await readOptional(artRequestsFile);
@@ -33,8 +36,13 @@ export function createLevelConsole({
       throw httpError(409, '美术需求已在其他页面更新，请刷新后重试。');
     }
     let image;
+    const uploads = [];
     if (input.sourceType === 'nas') {
       image = { type: 'nas', path: await resolveArtRequestImage(input.imagePath) };
+    } else if (input.sourceType === 'upload') {
+      const upload = await artReferenceFiles.prepare(input.uploadId);
+      uploads.push(upload);
+      image = upload.image;
     } else if (input.sourceType === 'competitor') {
       const id = Number(input.competitorLevelId);
       if (!Number.isSafeInteger(id) || id < 1) throw httpError(400, '请选择有效的竞品关卡。');
@@ -64,8 +72,20 @@ export function createLevelConsole({
     if (input.fromCompare === true && image.type === 'competitor') item.importSource = 'competitor-compare';
     await backup('before-art-request');
     const next = [...previous, item];
-    await writeAtomic(artRequestsFile, JSON.stringify(next, null, 2) + '\n', () => assertActionActive(request));
+    await commitArtRequests(request, next, uploads);
     return next;
+  }
+
+  async function commitArtRequests(request, next, uploads) {
+    const installation = await artReferenceFiles.install(request, uploads);
+    try {
+      await writeAtomic(artRequestsFile, JSON.stringify(next, null, 2) + '\n', () => assertActionActive(request));
+    } catch (error) {
+      await installation.rollback();
+      throw error;
+    } finally {
+      await installation.close();
+    }
   }
 
   async function saveArtRequestBatch(request, input) {
@@ -76,11 +96,18 @@ export function createLevelConsole({
     const batchId = randomBytes(12).toString('hex');
     const createdAt = new Date().toISOString();
     const additions = [];
+    const uploads = [];
     for (const [index, entry] of input.entries.entries()) {
       const imagePath = entry.imagePath?.trim() || '';
+      let image = imagePath ? { type: 'nas', path: await resolveArtRequestImage(imagePath) } : null;
+      if (entry.uploadId) {
+        const upload = await artReferenceFiles.prepare(entry.uploadId);
+        uploads.push(upload);
+        image = upload.image;
+      }
       additions.push({
         id: randomBytes(12).toString('hex'),
-        image: imagePath ? { type: 'nas', path: await resolveArtRequestImage(imagePath) } : null,
+        image,
         description: entry.description?.trim() || '',
         modificationNote: input.note?.trim() || '',
         batchId,
@@ -92,7 +119,7 @@ export function createLevelConsole({
     assertActionActive(request);
     await backup('before-art-request-batch');
     const next = [...previous, ...additions];
-    await writeAtomic(artRequestsFile, JSON.stringify(next, null, 2) + '\n', () => assertActionActive(request));
+    await commitArtRequests(request, next, uploads);
     return next;
   }
 
@@ -284,6 +311,17 @@ export function createLevelConsole({
       return sendJson(response, 200, items);
     }
 
+    if (route === '/levels/api/art-requests/reference-upload' && method === 'POST') {
+      const upload = await artReferenceFiles.receive(request);
+      const result = await useData(() => artReferenceFiles.stage(request, upload));
+      return sendJson(response, 201, result);
+    }
+
+    if (route === '/levels/api/art-requests/reference-upload' && method === 'DELETE') {
+      await useData(() => artReferenceFiles.discard(request, url.searchParams.get('uploadId')));
+      return sendJson(response, 200, { removed: true });
+    }
+
     if (route === '/levels/api/art-requests' && method === 'POST') {
       let input;
       try {
@@ -293,7 +331,8 @@ export function createLevelConsole({
         throw httpError(400, '美术需求参数无效。');
       }
       if (!input || typeof input !== 'object' || Array.isArray(input) ||
-          !['nas', 'competitor'].includes(input.sourceType) ||
+          !['nas', 'competitor', 'upload'].includes(input.sourceType) ||
+          (input.sourceType === 'upload' && (typeof input.uploadId !== 'string' || !/^[a-f0-9]{24}$/.test(input.uploadId))) ||
           (input.fromCompare !== undefined && typeof input.fromCompare !== 'boolean') ||
           typeof input.description !== 'string' || Array.from(input.description).length > 2000) {
         throw httpError(400, '请填写有效的美术需求图片和描述。');
@@ -316,7 +355,9 @@ export function createLevelConsole({
           (input.note !== undefined && (typeof input.note !== 'string' || Array.from(input.note).length > 2000)) ||
           input.entries.some(entry => !entry || typeof entry !== 'object' || Array.isArray(entry) ||
             (entry.description !== undefined && (typeof entry.description !== 'string' || Array.from(entry.description).length > 2000)) ||
-            (entry.imagePath !== undefined && (typeof entry.imagePath !== 'string' || entry.imagePath.length > 4000)))) {
+            (entry.imagePath !== undefined && (typeof entry.imagePath !== 'string' || entry.imagePath.length > 4000)) ||
+            (entry.uploadId !== undefined && (typeof entry.uploadId !== 'string' || !/^[a-f0-9]{24}$/.test(entry.uploadId))) ||
+            (entry.uploadId && entry.imagePath?.trim()))) {
         throw httpError(400, '大主题最多 200 字，关卡描述和美术需求备注最多 2000 字，参考图路径最多 4000 字符。');
       }
       const items = await useData(() => saveArtRequestBatch(request, input));
@@ -522,6 +563,7 @@ export function createLevelConsole({
       return sendJson(response, 200, { mounted, directoryAvailable, imageRoot });
     }
     if (route === '/levels/api/image') return serveImage(response, url.searchParams.get('path'));
+    if (route === '/levels/api/art-requests/reference') return artReferenceFiles.serve(response, url.searchParams.get('name'));
     if (route === '/levels/api/competitor-data' ||
         route === '/levels/api/competitor-data/summary' ||
         route === '/levels/api/competitor-data/previews') {

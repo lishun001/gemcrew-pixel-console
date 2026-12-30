@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>GemCrew · 美术需求</title>
   <link rel="stylesheet" href="/console.css?v=structure1">
-  <link rel="stylesheet" href="style.css?v=art-batch1">
-  <script type="module" src="art-requests.js?v=art-batch1"></script>
+  <link rel="stylesheet" href="style.css?v=art-reference-upload1">
+  <script type="module" src="art-requests.js?v=art-reference-upload1"></script>
 </head>
 <body class="level-page">
   <!-- console-nav -->
@@ -71,6 +71,7 @@
         <legend>美术参考图来源</legend>
         <label><input type="radio" name="art-request-source" value="nas" checked> NAS 图片路径</label>
         <label><input type="radio" name="art-request-source" value="competitor"> 竞品关卡</label>
+        <label><input type="radio" name="art-request-source" value="upload"> 本地上传</label>
       </fieldset>
       <div id="art-request-nas-wrap">
         <label for="art-request-image-path">NAS 图片绝对路径</label>
@@ -83,12 +84,14 @@
         </select>
         <div id="art-request-competitor-preview" class="art-request-competitor-preview" hidden></div>
       </div>
+      <div id="art-request-upload-wrap" hidden></div>
       <label for="art-request-description">文字描述 <span class="optional">选填</span></label>
       <textarea id="art-request-description" maxlength="2000" placeholder="请输入美术需求描述"></textarea>
       <p id="art-request-status" class="form-help" role="status"></p>
       <div class="modal-bottom">
         <span></span>
         <div>
+          <button type="button" id="art-request-refresh" class="secondary" hidden>刷新需求版本</button>
           <button type="button" id="art-request-cancel" class="secondary">取消</button>
           <button type="submit" id="art-request-submit" class="primary">添加需求</button>
         </div>

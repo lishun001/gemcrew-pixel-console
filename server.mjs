@@ -80,9 +80,14 @@ function sendJson(response, status, data) {
 }
 
 const levelMountPoint = linuxNasMountPoint || '/Volumes/ArtPuzzle';
+const artReferenceDirectory = process.env.ART_REFERENCE_DIR?.trim() || path.join(levelMountPoint, 'GemCrew', '美术需求参考图');
+if (!path.isAbsolute(artReferenceDirectory) || path.resolve(artReferenceDirectory) === '/') {
+  throw new Error('ART_REFERENCE_DIR 必须是美术需求参考图目录的绝对路径。');
+}
 const handleLevels = createLevelConsole({
   dataDirectory: levelDataDirectory,
   nasMountPoint: levelMountPoint,
+  artReferenceDirectory: path.resolve(artReferenceDirectory),
   async nasIsMounted() {
     if (isMac) return (await readSmbMounts()).some(mount => mount.folder === levelMountPoint);
     if (!linuxNasMountPoint) return false;
@@ -579,7 +584,7 @@ const server = createServer(async (request, response) => {
       const bytes = await readFile(path.join(publicFolder, file));
       const content = consoleTabs.has(route) ?
         bytes.toString('utf8').replace('<!-- console-nav -->', consoleNavigation(route)) : bytes;
-      const artImagePolicy = route === '/levels/art-requests.html' ? '; img-src \'self\' http: https:' : '';
+      const artImagePolicy = route === '/levels/art-requests.html' ? '; img-src \'self\' http: https: blob:' : '';
       response.setHeader('Content-Security-Policy',
         "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" + artImagePolicy);
       response.writeHead(200, { 'Content-Type': type });

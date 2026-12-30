@@ -483,6 +483,16 @@
 .art-batch-entry { min-width: 0; margin: 18px 0; padding: 0 14px 14px; border: 1px solid var(--border); border-radius: var(--control-radius); }
 .art-batch-entry legend { padding: 0 6px; color: var(--text); font-size: 14px; font-weight: 600; }
 .art-batch-entry textarea, #art-batch-note { min-height: 80px; }
+.level-page #art-request-dialog { max-height: calc(100dvh - 28px); overflow-y: auto; }
+.art-reference-source { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 14px 0 8px; padding: 0; border: 0; }
+.art-reference-source legend { color: var(--secondary); font-size: 13px; font-weight: 600; }
+.level-page .art-reference-source label { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; }
+.art-reference-upload { margin-top: 10px; }
+.art-reference-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.level-page .art-reference-file-name { margin-top: 8px; overflow-wrap: anywhere; }
+.art-reference-preview { display: block; width: auto; max-width: min(240px, 100%); max-height: 220px; margin-top: 10px; border: 1px solid var(--border); border-radius: var(--control-radius); object-fit: contain; background: var(--inset); }
+.art-reference-preview[hidden] { display: none; }
+.level-page .art-reference-upload-status { margin-top: 6px; }
 #art-feedback-history summary { cursor: pointer; font-weight: 600; }
 #art-feedback-history-list li { padding: 8px 0; border-bottom: 1px solid var(--border); white-space: pre-wrap; }
 #art-feedback-history-empty { margin-top: 8px; }

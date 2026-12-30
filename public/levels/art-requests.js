@@ -1,7 +1,7 @@
 import { guardedFetch as fetch } from '../network-guard.js?v=network2';
 import { checkGuideInversions } from './guide-inversions.js?v=guide-boxes1';
 import { competitorPreviews, drawCompetitorCanvas } from './competitor-preview.js';
-import { makeSide, placeholder, showMissingInfo, updateDetails } from './art-request-images.js';
+import { makeSide, placeholder, showMissingInfo, updateDetails } from './art-request-images.js?v=reference-upload1';
 import { renderCards } from './render-cards.js';
 
 const $ = id => document.getElementById(id);
@@ -13,6 +13,137 @@ let productionTarget = null, productionBusy = false;
 let detailsRequestId = null, detailsRevision = null, detailsBusy = false;
 let deleteTarget = null, deleteBusy = false;
 let batchRevision = null, batchBusy = false;
+let addBusy = false;
+const batchUploads = new Map();
+
+function makeReferenceUpload(setBusy, onSelectionChange = () => {}) {
+  const element = document.createElement('div');
+  element.className = 'art-reference-upload';
+  const actions = document.createElement('div');
+  actions.className = 'art-reference-actions';
+  const choose = document.createElement('button');
+  choose.type = 'button';
+  choose.className = 'secondary';
+  choose.textContent = '上传参考图';
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = '.png,.jpg,.jpeg,.webp,.gif,image/png,image/jpeg,image/webp,image/gif';
+  input.hidden = true;
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.className = 'secondary';
+  clear.textContent = '清除选择';
+  clear.hidden = true;
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'secondary';
+  retry.textContent = '重新上传';
+  retry.hidden = true;
+  const help = document.createElement('p');
+  help.className = 'form-help';
+  help.textContent = '支持 PNG、JPG、WebP、GIF，单张最大 10 MB。保存需求后存入 NAS 的美术需求参考图目录。';
+  const name = document.createElement('p');
+  name.className = 'art-reference-file-name';
+  name.hidden = true;
+  const preview = document.createElement('img');
+  preview.className = 'art-reference-preview';
+  preview.alt = '所选美术参考图预览';
+  preview.hidden = true;
+  const status = document.createElement('p');
+  status.className = 'form-help art-reference-upload-status';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  actions.append(choose, input, clear, retry);
+  element.append(actions, help, name, preview, status);
+  let file = null, uploadId = '', objectUrl = '';
+
+  function reset() {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+    objectUrl = '';
+    file = null;
+    uploadId = '';
+    input.value = '';
+    preview.removeAttribute('src');
+    preview.hidden = true;
+    name.textContent = '';
+    name.hidden = true;
+    status.textContent = '';
+    choose.textContent = '上传参考图';
+    clear.hidden = true;
+    retry.hidden = true;
+  }
+
+  async function upload() {
+    if (!file) return;
+    onSelectionChange();
+    uploadId = '';
+    retry.hidden = true;
+    const contentTypes = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' };
+    const extension = file.name.split('.').pop().toLowerCase();
+    const contentType = contentTypes[extension];
+    if (!contentType || (file.type && file.type !== contentType)) {
+      status.textContent = '请选择 PNG、JPG、WebP 或 GIF 图片。';
+      return;
+    }
+    if (!file.size || file.size > 10 * 1024 * 1024) {
+      status.textContent = '请选择大小为 1 字节至 10 MB 的图片。';
+      return;
+    }
+    setBusy(true);
+    status.textContent = '正在上传参考图…';
+    try {
+      const response = await fetch('/levels/api/art-requests/reference-upload', {
+        method: 'POST',
+        headers: { 'Content-Type': contentType, 'X-File-Name': encodeURIComponent(file.name) },
+        body: file,
+      });
+      const data = await response.json();
+      if (!response.ok || !data.uploadId) throw new Error(data.error || '参考图上传失败，请重试。');
+      uploadId = data.uploadId;
+      status.textContent = '参考图已上传，保存需求后生效。';
+    } catch (error) {
+      status.textContent = error.message || '参考图上传失败，请重试。';
+      retry.hidden = false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  choose.onclick = () => input.click();
+  clear.onclick = () => {
+    onSelectionChange();
+    reset();
+  };
+  retry.onclick = upload;
+  input.onchange = async () => {
+    const selected = input.files?.[0];
+    if (!selected) return;
+    reset();
+    file = selected;
+    objectUrl = URL.createObjectURL(file);
+    preview.src = objectUrl;
+    preview.hidden = false;
+    name.textContent = file.name;
+    name.hidden = false;
+    choose.textContent = '更换参考图';
+    clear.hidden = false;
+    await upload();
+  };
+
+  return {
+    element,
+    reset,
+    get uploadId() { return uploadId; },
+    get hasFile() { return Boolean(file); },
+    allowRetry() { retry.hidden = !file; },
+    setDisabled(disabled) {
+      for (const control of actions.children) control.disabled = disabled;
+    },
+  };
+}
+
+const singleUpload = makeReferenceUpload(setAddBusy, () => { $('art-request-status').textContent = ''; });
+$('art-request-upload-wrap').append(singleUpload.element);
 
 function setRequestRecords(items, revision) {
   artRequests = items;
@@ -455,6 +586,16 @@ function applyStatusFilter() {
 
 $('art-status-filter').onchange = applyStatusFilter;
 
+function updateBatchSource(entry) {
+  const useUpload = entry.querySelector('input[name^="art-batch-source-"]:checked').value === 'upload';
+  const path = entry.querySelector('.art-batch-path');
+  entry.querySelector('.art-batch-path-wrap').hidden = useUpload;
+  path.disabled = batchBusy || entry.hidden || useUpload;
+  const upload = batchUploads.get(entry);
+  upload.element.hidden = !useUpload;
+  upload.setDisabled(batchBusy || entry.hidden || !useUpload);
+}
+
 function updateBatchEntries() {
   const number = $('art-batch-count').valueAsNumber;
   const count = Number.isInteger(number) && number >= 1 && number <= 12 ? number : 0;
@@ -471,22 +612,44 @@ function updateBatchEntries() {
     description.id = descriptionLabel.htmlFor;
     description.maxLength = 2000;
     description.placeholder = '请输入本关的主题描述';
+    const source = document.createElement('fieldset');
+    source.className = 'art-reference-source';
+    const sourceLegend = document.createElement('legend');
+    sourceLegend.textContent = '参考图（选填）';
+    source.append(sourceLegend);
+    for (const [value, text] of [['nas', 'NAS 路径'], ['upload', '本地上传']]) {
+      const label = document.createElement('label');
+      const radio = document.createElement('input');
+      radio.type = 'radio';
+      radio.name = `art-batch-source-${index}`;
+      radio.value = value;
+      radio.checked = value === 'nas';
+      radio.onchange = () => updateBatchSource(entry);
+      label.append(radio, text);
+      source.append(label);
+    }
+    const pathWrap = document.createElement('div');
+    pathWrap.className = 'art-batch-path-wrap';
     const pathLabel = document.createElement('label');
     pathLabel.htmlFor = `art-batch-path-${index}`;
     pathLabel.textContent = '参考图 NAS 路径（选填）';
     const path = document.createElement('input');
     path.id = pathLabel.htmlFor;
-    path.className = 'info-input';
+    path.className = 'info-input art-batch-path';
     path.type = 'text';
     path.maxLength = 4000;
     path.autocomplete = 'off';
     path.placeholder = '/Volumes/ArtPuzzle/GemCrew/pixel/图片.png';
-    entry.append(legend, descriptionLabel, description, pathLabel, path);
+    pathWrap.append(pathLabel, path);
+    const upload = makeReferenceUpload(setBatchBusy, () => { $('art-batch-message').textContent = ''; });
+    batchUploads.set(entry, upload);
+    entry.append(legend, descriptionLabel, description, source, pathWrap, upload.element);
     container.append(entry);
   }
   for (const [index, entry] of [...container.children].entries()) {
     entry.hidden = index >= count;
     entry.disabled = batchBusy || entry.hidden;
+    updateBatchSource(entry);
   }
 }
 
@@ -509,6 +672,8 @@ async function refreshBatchRevision() {
 $('art-batch-add').onclick = async () => {
   if (batchBusy) return;
   $('art-batch-form').reset();
+  for (const upload of batchUploads.values()) upload.reset();
+  batchUploads.clear();
   $('art-batch-entries').replaceChildren();
   $('art-batch-message').textContent = '';
   $('art-batch-refresh').hidden = true;
@@ -531,6 +696,9 @@ $('art-batch-close').onclick = $('art-batch-cancel').onclick = () => {
   if (!batchBusy) $('art-batch-dialog').close();
 };
 $('art-batch-dialog').oncancel = event => { if (batchBusy) event.preventDefault(); };
+$('art-batch-dialog').addEventListener('close', () => {
+  for (const upload of batchUploads.values()) upload.reset();
+});
 $('art-batch-refresh').onclick = async () => {
   if (batchBusy) return;
   setBatchBusy(true);
@@ -549,10 +717,22 @@ $('art-batch-form').onsubmit = async event => {
   event.preventDefault();
   if (batchBusy || !$('art-batch-form').reportValidity()) return;
   const count = $('art-batch-count').valueAsNumber;
-  const entries = [...$('art-batch-entries').children].slice(0, count).map(entry => ({
-    description: entry.querySelector('textarea').value.trim(),
-    imagePath: entry.querySelector('input').value.trim(),
-  }));
+  const activeEntries = [...$('art-batch-entries').children].slice(0, count);
+  const entries = [];
+  for (const [index, entry] of activeEntries.entries()) {
+    const upload = batchUploads.get(entry);
+    const useUpload = entry.querySelector('input[name^="art-batch-source-"]:checked').value === 'upload';
+    if (useUpload && upload.hasFile && !upload.uploadId) {
+      $('art-batch-message').textContent = `第 ${index + 1} 关参考图尚未上传成功，请重新上传或清除选择。`;
+      return;
+    }
+    const reference = useUpload ? {} : { imagePath: entry.querySelector('.art-batch-path').value.trim() };
+    if (useUpload && upload.uploadId) reference.uploadId = upload.uploadId;
+    entries.push({
+      description: entry.querySelector('textarea').value.trim(),
+      ...reference,
+    });
+  }
   const body = { count, theme: $('art-batch-theme').value.trim(), note: $('art-batch-note').value.trim(), entries };
   setBatchBusy(true);
   $('art-batch-message').textContent = '正在批量新增美术需求…';
@@ -570,6 +750,7 @@ $('art-batch-form').onsubmit = async event => {
     $('art-request-error').hidden = true;
   } catch (error) {
     $('art-batch-message').textContent = error.message || '批量新增失败，请重试。';
+    for (const upload of batchUploads.values()) upload.allowRetry();
   } finally {
     setBatchBusy(false);
   }
@@ -612,18 +793,28 @@ $('art-delete-form').onsubmit = async event => {
   }
 };
 
+function setAddBusy(busy) {
+  addBusy = busy;
+  for (const control of $('art-request-form').elements) control.disabled = busy;
+  updateSourceFields();
+}
+
 function updateSourceFields() {
   const version = ++competitorSelectionVersion;
   const source = document.querySelector('input[name="art-request-source"]:checked').value;
   const useNas = source === 'nas';
+  const useCompetitor = source === 'competitor';
+  const useUpload = source === 'upload';
   $('art-request-nas-wrap').hidden = !useNas;
-  $('art-request-image-path').disabled = !useNas;
+  $('art-request-image-path').disabled = addBusy || !useNas;
   $('art-request-image-path').required = useNas;
-  $('art-request-competitor-wrap').hidden = useNas;
-  $('art-request-competitor-id').disabled = useNas;
-  $('art-request-competitor-id').required = !useNas;
-  $('art-request-competitor-preview').hidden = useNas;
-  if (!useNas) loadCompetitorOptions().then(() => {
+  $('art-request-competitor-wrap').hidden = !useCompetitor;
+  $('art-request-competitor-id').disabled = addBusy || !useCompetitor;
+  $('art-request-competitor-id').required = useCompetitor;
+  $('art-request-competitor-preview').hidden = !useCompetitor;
+  $('art-request-upload-wrap').hidden = !useUpload;
+  singleUpload.setDisabled(addBusy || !useUpload);
+  if (useCompetitor && !addBusy) loadCompetitorOptions().then(() => {
     if (version === competitorSelectionVersion && $('art-request-competitor-id').value) updateCompetitorSelection();
   }).catch(error => {
     if (version === competitorSelectionVersion) $('art-request-status').textContent = error.message || '无法读取竞品关卡。';
@@ -675,22 +866,27 @@ async function updateCompetitorSelection() {
 }
 
 async function openAddDialog() {
+  if (addBusy) return;
   competitorSelectionVersion++;
+  singleUpload.reset();
   $('art-request-form').reset();
   $('art-request-status').textContent = '';
+  $('art-request-refresh').hidden = true;
   $('art-request-competitor-id').replaceChildren(new Option('请选择竞品关卡', ''));
   $('art-request-competitor-id').disabled = true;
   $('art-request-competitor-preview').replaceChildren();
   $('art-request-competitor-preview').hidden = true;
+  setAddBusy(true);
   try {
     const response = await fetch('/levels/api/art-requests', { cache: 'no-store' });
     if (!response.ok) throw new Error('无法读取美术需求，请检查服务连接或重新登录。');
     updateRequests(await response.json(), response.headers.get('ETag'));
-    updateSourceFields();
     $('art-request-dialog').showModal();
   } catch (error) {
     $('art-request-error').textContent = error.message || '无法打开美术需求添加窗口。';
     $('art-request-error').hidden = false;
+  } finally {
+    setAddBusy(false);
   }
 }
 
@@ -699,22 +895,50 @@ document.querySelectorAll('input[name="art-request-source"]').forEach(input => {
 });
 $('art-request-competitor-id').addEventListener('change', updateCompetitorSelection);
 function closeAddDialog() {
+  if (addBusy) return;
   competitorSelectionVersion++;
   $('art-request-dialog').close();
 }
 $('art-request-close').onclick = $('art-request-cancel').onclick = closeAddDialog;
-$('art-request-dialog').addEventListener('close', () => { competitorSelectionVersion++; });
+$('art-request-dialog').oncancel = event => { if (addBusy) event.preventDefault(); };
+$('art-request-dialog').addEventListener('close', () => {
+  competitorSelectionVersion++;
+  singleUpload.reset();
+});
+$('art-request-refresh').onclick = async () => {
+  if (addBusy) return;
+  setAddBusy(true);
+  $('art-request-status').textContent = '正在刷新需求版本…';
+  try {
+    const response = await fetch('/levels/api/art-requests', { cache: 'no-store' });
+    if (!response.ok) throw new Error('无法读取美术需求，请检查服务连接或重新登录。');
+    const revision = response.headers.get('ETag');
+    if (!revision) throw new Error('无法读取需求版本，请刷新页面后重试。');
+    updateRequests(await response.json(), revision);
+    $('art-request-refresh').hidden = true;
+    $('art-request-status').textContent = '需求版本已刷新，已选参考图和填写内容已保留。请确认后再次添加。';
+  } catch (error) {
+    $('art-request-status').textContent = error.message || '无法刷新需求版本，请重试。';
+  } finally {
+    setAddBusy(false);
+  }
+};
 $('art-request-form').onsubmit = async event => {
   event.preventDefault();
+  if (addBusy || !$('art-request-form').reportValidity()) return;
   const sourceType = document.querySelector('input[name="art-request-source"]:checked').value;
-  const submit = $('art-request-submit');
+  if (sourceType === 'upload' && !singleUpload.uploadId) {
+    $('art-request-status').textContent = singleUpload.hasFile ? '参考图尚未上传成功，请重新上传。' : '请先选择并上传一张参考图。';
+    return;
+  }
   const body = {
     sourceType,
     imagePath: $('art-request-image-path').value.trim(),
     competitorLevelId: $('art-request-competitor-id').value,
+    uploadId: sourceType === 'upload' ? singleUpload.uploadId : undefined,
     description: $('art-request-description').value.trim(),
   };
-  submit.disabled = true;
+  setAddBusy(true);
   $('art-request-status').textContent = '正在添加美术需求…';
   try {
     const response = await fetch('/levels/api/art-requests', {
@@ -723,6 +947,7 @@ $('art-request-form').onsubmit = async event => {
       body: JSON.stringify(body),
     });
     const data = await response.json();
+    if (response.status === 409) $('art-request-refresh').hidden = false;
     if (!response.ok) throw new Error(data.error || '添加美术需求失败。');
     setRequestRecords(data, response.headers.get('ETag'));
     $('art-request-dialog').close();
@@ -730,8 +955,9 @@ $('art-request-form').onsubmit = async event => {
     render(currentLevels, checkGuideInversions(currentLevels).inversions);
   } catch (error) {
     $('art-request-status').textContent = error.message || '添加失败，请重试。';
+    singleUpload.allowRetry();
   } finally {
-    submit.disabled = false;
+    setAddBusy(false);
   }
 };
 

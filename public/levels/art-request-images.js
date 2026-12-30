@@ -105,9 +105,11 @@ export function makeSide(label, path, levelId, source = null) {
   title.textContent = label;
   const imageWrap = document.createElement('div');
   imageWrap.className = 'image-wrap';
-  const info = imageInfo(path);
+  const uploaded = source?.type === 'upload';
+  const infoPath = uploaded ? source.originalName || source.name : path;
+  const info = imageInfo(infoPath);
   const competitor = source?.type === 'competitor';
-  const details = makeDetails(info, competitor ? '正在读取' : path ? '无法识别' : '—');
+  const details = makeDetails(info, competitor ? '正在读取' : uploaded ? '—' : path ? '无法识别' : '—');
   if (competitor) {
     const canvas = document.createElement('canvas');
     canvas.className = 'art-request-competitor-canvas';
@@ -115,7 +117,7 @@ export function makeSide(label, path, levelId, source = null) {
     canvas.dataset.project = source.project ?? 'foodhunt';
     canvas.setAttribute('aria-label', `${competitorNames[canvas.dataset.project]} 第 ${source.levelId} 关美术参考图`);
     imageWrap.append(canvas);
-  } else if (path) {
+  } else if (path || uploaded) {
     const image = document.createElement('img');
     image.alt = levelId ? `${label} · 第 ${levelId} 关` : label;
     image.loading = 'lazy';
@@ -126,12 +128,13 @@ export function makeSide(label, path, levelId, source = null) {
     if (label === '美术参考图' && (info.cells == null || info.color == null) && info.size) {
       image.onload = () => {
         try {
-          const extracted = readReferenceInfo(image, info, path);
+          const extracted = readReferenceInfo(image, info, infoPath);
           updateDetails(details, extracted); showMissingInfo(side, extracted);
         } catch { showMissingInfo(side, info); }
       };
     }
-    setImageSource(image, path).catch(() => { if (image.isConnected) image.onerror(); });
+    if (uploaded) image.src = '/levels/api/art-requests/reference?name=' + encodeURIComponent(source.name);
+    else setImageSource(image, path).catch(() => { if (image.isConnected) image.onerror(); });
     imageWrap.append(image);
   } else {
     placeholder(imageWrap, label === '美术制作图' ? '图片暂未制作' : '未配置参考图');

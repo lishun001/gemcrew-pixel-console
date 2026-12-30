@@ -12,6 +12,7 @@ if [[ ${1:-} == --help ]]; then
     '网站服务默认使用 root 运行，可通过 APP_USER 指定其他账号。' \
     '重复部署时默认沿用已部署服务的 Node.js、端口和监听地址。' \
     '内网访问示例 LAN_HOST=192.168.3.151 bash deploy-linux.sh。' \
+    '首次启用参考图上传可设置 SETUP_ART_REFERENCE_UPLOAD=1，配置独立的 NAS 可写子目录。' \
     '可用 sudo env APP_USER=用户名 NODE_BIN=/usr/bin/node PORT=14173 NAS_SHARE=//服务器/共享名 bash deploy-linux.sh 指定配置。'
   exit 0
 fi
@@ -51,6 +52,8 @@ fi
 port=${PORT:-${saved_port:-14173}}
 listen_host=${LAN_HOST:-${saved_host:-127.0.0.1}}
 node_bin=${NODE_BIN:-${saved_node:-$(command -v node || true)}}
+[[ ${SETUP_ART_REFERENCE_UPLOAD:-0} == 0 || ${SETUP_ART_REFERENCE_UPLOAD:-0} == 1 ]] ||
+  fail 'SETUP_ART_REFERENCE_UPLOAD 请填写 0 或 1。'
 
 app_uid=$(id -u -- "$app_user") || fail '找不到应用用户。'
 app_gid=$(id -g -- "$app_user")
@@ -67,7 +70,7 @@ runuser -u "$app_user" -- "$node_bin" -e '
   if (!require("node:net").isIPv4(host) || host === "0.0.0.0") process.exitCode = 1;
 ' "$listen_host" || fail 'LAN_HOST 必须是服务器网卡的具体 IPv4 地址。'
 runuser -u "$app_user" -- test -w "$project_dir" || fail '应用用户需要写入项目目录，以保存 used-assets.json。'
-for file in server.mjs action-guard.mjs http.mjs site-auth.mjs site-pages.mjs levels.mjs level-store.mjs level-images.mjs level-competitors.mjs asset-records.mjs storage-usage.mjs competitor-catalog.mjs \
+for file in server.mjs action-guard.mjs art-reference-files.mjs http.mjs site-auth.mjs site-pages.mjs levels.mjs level-store.mjs level-images.mjs level-competitors.mjs asset-records.mjs storage-usage.mjs competitor-catalog.mjs scripts/setup-art-reference-storage.sh \
   public/{index.html,app.js,asset-model.js,asset-gallery.js,styles.css,console.css,network-guard.js,storage-usage.js} \
   public/levels/{index.html,app.js,style.css,render-cards.js,guide-inversions.js,level-model.js,image-preview.js,history-view.js,level-card.js,competitor.html,competitor.js,competitor-preview.js,competitor-card.js,art-requests.html,art-requests.js,art-request-images.js,关卡导入模板.csv}; do
   runuser -u "$app_user" -- test -r "$project_dir/$file" || fail "应用用户无法读取 ${file}。"
@@ -226,6 +229,10 @@ if [[ "$mounted" == false ]]; then
   systemctl start "$automount_unit"
 fi
 systemctl enable "$app_unit"
+if [[ ${SETUP_ART_REFERENCE_UPLOAD:-0} == 1 ]]; then
+  APP_USER="$app_user" NAS_SHARE="$nas_share" \
+    bash "$project_dir/scripts/setup-art-reference-storage.sh" --no-restart
+fi
 systemctl restart "$app_unit"
 
 if ! runuser -u "$app_user" -- "$node_bin" --input-type=module - "$listen_host" "$port" "$image_root" <<'JS'
